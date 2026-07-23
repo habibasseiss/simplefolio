@@ -29,6 +29,7 @@ import { buildXirrCashFlows } from "@/lib/finance/cashflows"
 import { xirr } from "@/lib/finance/xirr"
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format"
 import { getExchangeRate, getRatesTo } from "@/lib/fx"
+import { buildMonthlyInvestmentData } from "@/lib/monthly-investments"
 import { computeOverallChart } from "@/lib/portfolio"
 import { findPriceHistory } from "@/repositories/price-history.repository"
 import { findSymbolsByTickers } from "@/repositories/symbol.repository"
@@ -231,29 +232,12 @@ export default async function DashboardPage({
   const annualizedReturn = xirr(xirrCashFlows)
 
   // ── Monthly investment (last 12 months, in display currency) ─────────
-  const now = new Date()
-  const monthlyInvestmentData = Array.from({ length: 12 }, (_, i) => {
-    const d2 = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1)
-    const shortYear = String(d2.getFullYear()).slice(-2)
-    return {
-      month: `${d2.toLocaleString("default", { month: "short" })}/${shortYear}`,
-      year: d2.getFullYear(),
-      monthNum: d2.getMonth(),
-      amount: 0,
-    }
+  const monthlyInvestmentData = buildMonthlyInvestmentData({
+    now: new Date(),
+    transactions: allTransactions,
+    rate,
+    displayRate,
   })
-  for (const tx of allTransactions) {
-    if (tx.type !== "BUY" || tx.isDrip) continue
-    const txDate = new Date(tx.date)
-    const txYear = txDate.getFullYear()
-    const txMonth = txDate.getMonth()
-    const slot = monthlyInvestmentData.find(
-      (s) => s.year === txYear && s.monthNum === txMonth,
-    )
-    if (slot) {
-      slot.amount += calcTransactionTotal(tx) * rate(tx.account.currency) * displayRate
-    }
-  }
 
   const sortedPositions = [...positions].sort(
     (a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0),

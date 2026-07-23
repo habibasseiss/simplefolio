@@ -1,20 +1,34 @@
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Card } from "@/components/ui/card"
+import { splitSymbolsByPosition } from "@/lib/holdings"
 import { findSymbolsByTickers } from "@/repositories/symbol.repository"
-import { findAllSymbols } from "@/repositories/transaction.repository"
+import {
+  findAllSymbols,
+  findAllTransactionsForUser,
+} from "@/repositories/transaction.repository"
 import { getDefaultUserId } from "@/repositories/user.repository"
-import { ArrowRightIcon, LandmarkIcon, LayersIcon, TrendingUpIcon } from "lucide-react"
+import {
+  ArrowRightIcon,
+  LandmarkIcon,
+  LayersIcon,
+  TrendingUpIcon,
+} from "lucide-react"
 import Link from "next/link"
 
 export default async function HoldingsPage() {
   const userId = await getDefaultUserId()
-  const symbols = await findAllSymbols(userId)
+  const [symbols, transactions] = await Promise.all([
+    findAllSymbols(userId),
+    findAllTransactionsForUser(userId),
+  ])
   const symbolRows = await findSymbolsByTickers(symbols.map((s) => s.symbol))
   const symbolNameMap = new Map(symbolRows.map((s) => [s.ticker, s.name]))
 
-  const bonds = symbols.filter((s) => s.instrumentType === "BOND")
-  const stocks = symbols.filter((s) => s.instrumentType === "EQUITY")
+  const { active, zeroed } = splitSymbolsByPosition(symbols, transactions)
+
+  const bonds = active.filter((s) => s.instrumentType === "BOND")
+  const stocks = active.filter((s) => s.instrumentType === "EQUITY")
 
   // Group bonds by provider for section headings
   const bondsByProvider = bonds.reduce<Record<string, typeof bonds>>((acc, s) => {
@@ -100,6 +114,40 @@ export default async function HoldingsPage() {
               </div>
             </section>
           ))}
+
+          {zeroed.length > 0 && (
+            <section>
+              <div className="mb-4">
+                <h2 className="text-sm font-medium text-muted-foreground">
+                  Zeroed positions
+                </h2>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {zeroed.map(({ symbol }) => {
+                  const name = symbolNameMap.get(symbol)
+                  return (
+                    <Link key={symbol} href={`/symbol/${symbol}`}>
+                      <Card className="h-full border-dashed bg-muted/20 transition-colors hover:bg-muted/50">
+                        <div className="flex items-center gap-2 px-4">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-base font-semibold">
+                              {name ?? symbol}
+                            </p>
+                            {name && (
+                              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                                {symbol}
+                              </p>
+                            )}
+                          </div>
+                          <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
+                        </div>
+                      </Card>
+                    </Link>
+                  )
+                })}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </Page>

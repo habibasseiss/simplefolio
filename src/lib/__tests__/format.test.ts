@@ -20,6 +20,11 @@ describe("Format Utils", () => {
       const formatted = formatCurrency(1234.56, "BRL").replace(/\s/g, "");
       expect(formatted).toContain("R$1.234,56");
     });
+
+    it("does not display negative zero", () => {
+      const formatted = formatCurrency(-0.0000000001, "BRL").replace(/\s/g, "");
+      expect(formatted).toContain("R$0,00");
+    });
   });
 
   describe("formatNumber", () => {
@@ -32,6 +37,10 @@ describe("Format Utils", () => {
       expect(formatNumber(100, 0)).toBe("100");
       expect(formatNumber(100, 4)).toBe("100");
       expect(formatNumber(100.12345, 4)).toBe("100.1235");
+    });
+
+    it("does not display negative zero", () => {
+      expect(formatNumber(-0.0000000001)).toBe("0");
     });
   });
 });

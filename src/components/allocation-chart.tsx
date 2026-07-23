@@ -13,17 +13,17 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  filterAllocationByAssetTypes,
+  groupBondsByType,
+  type AllocationAssetType,
+  type AllocationItem,
+} from "@/lib/allocation"
 import { getCurrencyLocale } from "@/lib/format"
 import Link from "next/link"
+import { useState } from "react"
 import { Cell, Pie, PieChart } from "recharts"
-
-export interface AllocationItem {
-  symbol: string
-  instrumentType: string // "EQUITY" | "BOND"
-  name: string | null
-  value: number
-  pct: number
-}
 
 interface AllocationChartProps {
   data: AllocationItem[]
@@ -33,45 +33,16 @@ interface AllocationChartProps {
 // 10-slot color palette cycling through chart CSS variables
 const COLORS = [1, 2, 3, 4, 5, 1, 2, 3, 4, 5].map((n) => `var(--chart-${n})`)
 
-/**
- * Groups bond entries by base type within the same instrument type.
- * e.g. "TESOURO_IPCA+_2029" and "TESOURO_IPCA+_2035" merge into "TESOURO_IPCA+".
- * Equity entries pass through unchanged.
- */
-function groupBondsByType(data: AllocationItem[]): AllocationItem[] {
-  const result = new Map<string, AllocationItem>()
-  for (const item of data) {
-    if (item.instrumentType === "BOND") {
-      // Strip trailing 4-digit year to get a base type key
-      const baseSymbol = item.symbol.replace(/_\d{4}$/, "")
-      const baseName = item.name
-        ? item.name.replace(/\s+\d{4}$/, "")
-        : baseSymbol.replace(/_/g, " ")
-      const existing = result.get(baseSymbol)
-      if (existing) {
-        existing.value += item.value
-        existing.pct += item.pct
-      } else {
-        result.set(baseSymbol, {
-          symbol: baseSymbol,
-          instrumentType: "BOND",
-          name: baseName,
-          value: item.value,
-          pct: item.pct,
-        })
-      }
-    } else {
-      result.set(item.symbol, { ...item })
-    }
-  }
-  return Array.from(result.values())
-}
-
 export function AllocationChart({
   data,
   currency = "USD",
 }: AllocationChartProps) {
-  const grouped = groupBondsByType(data)
+  const [enabledTypes, setEnabledTypes] = useState<AllocationAssetType[]>([
+    "EQUITY",
+    "BOND",
+  ])
+  const filtered = filterAllocationByAssetTypes(data, enabledTypes)
+  const grouped = groupBondsByType(filtered)
   const fmt = new Intl.NumberFormat(getCurrencyLocale(currency), {
     style: "currency",
     currency,
@@ -89,11 +60,19 @@ export function AllocationChart({
   if (grouped.length === 0) {
     return (
       <Card>
-        <CardHeader>
-          <CardTitle>Allocation</CardTitle>
-          <CardDescription>
-            Sync price history to see portfolio allocation.
-          </CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-4">
+          <div>
+            <CardTitle>Allocation</CardTitle>
+            <CardDescription>
+              {data.length === 0
+                ? "Sync price history to see portfolio allocation."
+                : "Select at least one asset class to see allocation."}
+            </CardDescription>
+          </div>
+          <AssetTypeToggle
+            value={enabledTypes}
+            onChange={setEnabledTypes}
+          />
         </CardHeader>
       </Card>
     )
@@ -101,9 +80,15 @@ export function AllocationChart({
 
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle>Allocation</CardTitle>
-        <CardDescription>Portfolio breakdown by position value</CardDescription>
+      <CardHeader className="flex flex-row items-start justify-between gap-4 pb-2">
+        <div>
+          <CardTitle>Allocation</CardTitle>
+          <CardDescription>Portfolio breakdown by position value</CardDescription>
+        </div>
+        <AssetTypeToggle
+          value={enabledTypes}
+          onChange={setEnabledTypes}
+        />
       </CardHeader>
       <CardContent>
         <ChartContainer
@@ -178,5 +163,31 @@ export function AllocationChart({
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+function AssetTypeToggle({
+  value,
+  onChange,
+}: {
+  value: AllocationAssetType[]
+  onChange: (value: AllocationAssetType[]) => void
+}) {
+  return (
+    <ToggleGroup
+      type="multiple"
+      value={value}
+      onValueChange={(next) => onChange(next as AllocationAssetType[])}
+      variant="outline"
+      size="sm"
+      aria-label="Allocation asset classes"
+    >
+      <ToggleGroupItem value="EQUITY" className="text-xs font-medium">
+        Equities
+      </ToggleGroupItem>
+      <ToggleGroupItem value="BOND" className="text-xs font-medium">
+        Bonds
+      </ToggleGroupItem>
+    </ToggleGroup>
   )
 }

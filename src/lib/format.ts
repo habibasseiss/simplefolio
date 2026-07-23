@@ -13,6 +13,10 @@ const CURRENCY_LOCALE: Record<string, string> = {
   CHF: "de-CH",
 };
 
+function normalizeDisplayZero(value: number) {
+  return Math.abs(value) < 0.000001 ? 0 : value;
+}
+
 export function getCurrencyLocale(currency: string): string {
   return CURRENCY_LOCALE[currency] ?? "en-US";
 }
@@ -30,13 +34,14 @@ export function formatCurrency(value: number, currency = "USD") {
   return new Intl.NumberFormat(getCurrencyLocale(currency), {
     style: "currency",
     currency,
-  }).format(value);
+  }).format(normalizeDisplayZero(value));
 }
 
 export function formatNumber(value: number, decimals = 2) {
-  const isRound = Number.isInteger(value);
+  const displayValue = normalizeDisplayZero(value);
+  const isRound = Number.isInteger(displayValue);
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: isRound ? 0 : decimals,
     maximumFractionDigits: decimals,
-  }).format(value);
+  }).format(displayValue);
 }
