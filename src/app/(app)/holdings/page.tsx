@@ -1,13 +1,11 @@
+import { EmptyState } from "@/components/empty-state"
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Card } from "@/components/ui/card"
-import { splitSymbolsByPosition } from "@/domain/portfolio/holdings"
-import { findSymbolsByTickers } from "@/data/symbols"
-import {
-  findAllSymbols,
-  findAllTransactionsForUser,
-} from "@/data/transactions"
+import { findSymbolNames } from "@/data/symbols"
+import { findTradedInstruments } from "@/data/transactions"
 import { getCurrentUserId } from "@/data/user"
+import { splitByPosition } from "@/domain/portfolio/holdings"
 import {
   ArrowRightIcon,
   LandmarkIcon,
@@ -17,15 +15,10 @@ import {
 import Link from "next/link"
 
 export default async function HoldingsPage() {
-  const userId = getCurrentUserId()
-  const [symbols, transactions] = await Promise.all([
-    findAllSymbols(userId),
-    findAllTransactionsForUser(userId),
-  ])
-  const symbolRows = await findSymbolsByTickers(symbols.map((s) => s.symbol))
-  const symbolNameMap = new Map(symbolRows.map((s) => [s.ticker, s.name]))
+  const symbols = await findTradedInstruments(getCurrentUserId())
+  const symbolNameMap = await findSymbolNames(symbols.map((s) => s.symbol))
 
-  const { active, zeroed } = splitSymbolsByPosition(symbols, transactions)
+  const { active, zeroed } = splitByPosition(symbols)
 
   const bonds = active.filter((s) => s.instrumentType === "BOND")
   const stocks = active.filter((s) => s.instrumentType === "EQUITY")
@@ -44,15 +37,11 @@ export default async function HoldingsPage() {
       </SetHeader>
 
       {symbols.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-4 rounded-lg border border-dashed py-16 text-center">
-          <TrendingUpIcon className="size-10 text-muted-foreground" />
-          <div>
-            <p className="font-medium">No holdings yet</p>
-            <p className="text-sm text-muted-foreground">
-              Add buy transactions to an account to see your holdings here.
-            </p>
-          </div>
-        </div>
+        <EmptyState
+          icon={TrendingUpIcon}
+          title="No holdings yet"
+          description="Add buy transactions to an account to see your holdings here."
+        />
       ) : (
         <div className="space-y-8">
           <section>

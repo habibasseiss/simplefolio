@@ -9,17 +9,19 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
+import {
+  TRANSACTION_TYPES,
+  type TransactionType,
+} from "@/domain/transaction/transaction.types"
+import { ASSET_CATEGORIES, type AssetCategory } from "@/lib/search-params"
 import { ListFilterIcon, XIcon } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback } from "react"
 
-type TxType = "BUY" | "SELL" | "DIVIDEND"
-type AssetCategory = "stocks" | "bonds"
+const ALL_TYPES: TransactionType[] = [...TRANSACTION_TYPES]
+const ALL_CATEGORIES: AssetCategory[] = [...ASSET_CATEGORIES]
 
-const ALL_TYPES: TxType[] = ["BUY", "SELL", "DIVIDEND"]
-const ALL_CATEGORIES: AssetCategory[] = ["stocks", "bonds"]
-
-const TYPE_LABELS: Record<TxType, string> = {
+const TYPE_LABELS: Record<TransactionType, string> = {
   BUY: "Buy",
   SELL: "Sell",
   DIVIDEND: "Dividend",
@@ -34,7 +36,7 @@ export function AccountTypeFilter({
   activeTypes,
   activeCategory,
 }: {
-  activeTypes: TxType[] | null
+  activeTypes: TransactionType[] | null
   activeCategory: AssetCategory[] | null
 }) {
   const router = useRouter()
@@ -45,7 +47,7 @@ export function AccountTypeFilter({
   const currentCategory = activeCategory ?? ALL_CATEGORIES
 
   const applyParams = useCallback(
-    (types: TxType[], categories: AssetCategory[]) => {
+    (types: TransactionType[], categories: AssetCategory[]) => {
       const params = new URLSearchParams(searchParams.toString())
       if (types.length === 0 || types.length === ALL_TYPES.length) {
         params.delete("types")
@@ -63,7 +65,7 @@ export function AccountTypeFilter({
   )
 
   const toggleType = useCallback(
-    (type: TxType, checked: boolean) => {
+    (type: TransactionType, checked: boolean) => {
       const next = checked
         ? [...currentTypes, type]
         : currentTypes.filter((t) => t !== type)

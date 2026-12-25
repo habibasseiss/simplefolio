@@ -1,113 +1,69 @@
+import { TrendingUpIcon } from "lucide-react"
+import { Suspense } from "react"
+
 import { AccountTypeFilter } from "@/components/account-type-filter"
-import { CurrencyToggle } from "@/components/currency-toggle"
+import { CurrencyActions } from "@/components/currency-actions"
+import { EmptyState } from "@/components/empty-state"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { ImportAllDividendsButton } from "@/components/import-all-dividends-button"
 import { Page } from "@/components/page"
 import { PortfolioValueChart } from "@/components/portfolio-value-chart"
+import { PortfolioWarnings } from "@/components/portfolio-warnings"
 import { SymbolDateFilter } from "@/components/symbol-date-filter"
 import { SyncTesouroButton } from "@/components/sync-tesouro-button"
-import { TransactionTypeBadge } from "@/components/transaction-type-badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
-import { DISPLAY_CURRENCIES, resolveDisplayCurrency } from "@/lib/display-currencies"
-import { formatCurrency, formatDate, formatNumber } from "@/lib/format"
-import { getExchangeRate, getRatesTo } from "@/services/fx"
-import { computeOverallChart } from "@/domain/portfolio/chart"
-import { findPriceHistory } from "@/data/prices"
-import { findAllSymbols, findAllTransactionsForUser } from "@/data/transactions"
+import { TransactionTable } from "@/components/transaction-table"
 import { getCurrentUserId } from "@/data/user"
-import { MinusIcon, PlusIcon, TrendingUpIcon } from "lucide-react"
-import Link from "next/link"
-import { Suspense } from "react"
+import { computeChart, sliceChart } from "@/domain/portfolio/chart"
+import { resolveDisplayCurrency } from "@/lib/display-currencies"
+import {
+  isWithinRange,
+  matchesCategory,
+  matchesType,
+  parseCategories,
+  parseDateRange,
+  parseTypes,
+} from "@/lib/search-params"
+import { loadPortfolio } from "@/services/portfolio"
 
 export default async function AllHoldingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string; to?: string; types?: string; category?: string; currency?: string }>
+  searchParams: Promise<{
+    from?: string
+    to?: string
+    types?: string
+    category?: string
+    currency?: string
+  }>
 }) {
-  const { from, to, types: rawTypes, category: rawCategory, currency: rawCurrency } = await searchParams
-
-  const displayCurrency = resolveDisplayCurrency(rawCurrency)
-
-  const VALID_CATEGORIES = ["stocks", "bonds"] as const
-  type AssetCategory = (typeof VALID_CATEGORIES)[number]
-  const activeCategory = rawCategory
-    ? rawCategory.split(",").filter((c): c is AssetCategory => (VALID_CATEGORIES as readonly string[]).includes(c))
-    : null
-
-  const VALID_TYPES = ["BUY", "SELL", "DIVIDEND"] as const
-  type TxType = (typeof VALID_TYPES)[number]
-  const activeTypes = rawTypes
-    ? rawTypes.split(",").filter((t: string): t is TxType => (VALID_TYPES as readonly string[]).includes(t))
-    : null
-  const userId = getCurrentUserId()
-  const [allTransactions, symbols] = await Promise.all([
-    findAllTransactionsForUser(userId),
-    findAllSymbols(userId),
-  ])
-
-  // Fetch price history for every symbol in the portfolio
-  const priceHistories = await Promise.all(
-    symbols.map((s) => findPriceHistory(s.symbol, s.instrumentProvider))
+  const params = await searchParams
+  const range = parseDateRange(params)
+  const types = parseTypes(params.types)
+  const categories = parseCategories(params.category)
+  const portfolio = await loadPortfolio(
+    getCurrentUserId(),
+    resolveDisplayCurrency(params.currency),
   )
-  const priceHistoryMap = new Map(symbols.map((s, i) => [s.symbol, priceHistories[i]]))
 
-  // Build instrumentType map from the symbol list
-  const symbolInstrumentTypeMap = new Map(symbols.map((s) => [s.symbol, s.instrumentType]))
-
-  // FX rates cached 24 h — convert all price + account currencies to USD
-  const priceCurrencies = symbols.map((s) => priceHistoryMap.get(s.symbol)?.at(-1)?.currency ?? "USD")
-  const accountCurrencies = allTransactions.map((tx) => tx.account.currency)
-  const fxRates = await getRatesTo([...priceCurrencies, ...accountCurrencies], "USD")
-
-  // Display FX rate: USD → selected display currency
-  const displayRate = await getExchangeRate("USD", displayCurrency)
-
-  const fromDate = from ? new Date(from + "T00:00:00") : null
-  const toDate = to ? new Date(to + "T23:59:59.999") : null
-
-  const isCategoryMatch = (symbol: string) => {
-    if (!activeCategory || activeCategory.length === 0) return true
-    const isBond = symbolInstrumentTypeMap.get(symbol) === "BOND"
-    if (isBond && !activeCategory.includes("bonds")) return false
-    if (!isBond && !activeCategory.includes("stocks")) return false
-    return true
-  }
-
-  const txsWithCurrency = allTransactions
-    .filter((tx) => isCategoryMatch(tx.symbol))
-    .map((tx) => ({
-      ...tx,
-      accountCurrency: tx.account.currency,
-    }))
-
-  const transactions = allTransactions.filter((tx) => {
-    if (!isCategoryMatch(tx.symbol)) return false
-    if (activeTypes && activeTypes.length > 0 && !activeTypes.includes(tx.type as TxType)) return false
-    const d = new Date(tx.date)
-    if (fromDate && d < fromDate) return false
-    if (toDate && d > toDate) return false
-    return true
-  })
-
-  // Filter price history rows to the selected period before charting.
-  // Transactions stay unfiltered so share counts at each week are correct.
-  const filteredPriceHistoryMap = new Map(
-    [...priceHistoryMap.entries()].map(([symbol, rows]) => [
-      symbol,
-      rows.filter((row) => {
-        if (fromDate && row.date < fromDate) return false
-        if (toDate && row.date > toDate) return false
-        return true
-      }),
-    ]),
+  // Chart the full history, then slice, so share counts stay correct.
+  const chart = sliceChart(
+    computeChart(
+      portfolio.transactions.filter((tx) =>
+        matchesCategory(tx.instrumentType, categories),
+      ),
+      portfolio.prices,
+      portfolio.rateOf,
+    ),
+    range.from,
+    range.to,
   )
-  const overallChartData = computeOverallChart(txsWithCurrency, filteredPriceHistoryMap, fxRates)
-  const chartData = overallChartData.map((pt) => ({
-    ...pt,
-    value: pt.value * displayRate,
-    cost: pt.cost * displayRate,
-  }))
+  const transactions = portfolio.allTransactions.filter(
+    (tx) =>
+      matchesCategory(tx.instrumentType, categories) &&
+      matchesType(tx.type, types) &&
+      isWithinRange(tx.date, range),
+  )
+  const hasRange = Boolean(range.from || range.to)
 
   return (
     <Page>
@@ -116,118 +72,45 @@ export default async function AllHoldingsPage({
       </SetHeader>
       <SetActions>
         <Suspense>
-          <SymbolDateFilter from={from} to={to} />
+          <SymbolDateFilter from={range.from} to={range.to} />
         </Suspense>
         <Suspense>
-          <AccountTypeFilter activeTypes={activeTypes} activeCategory={activeCategory} />
+          <AccountTypeFilter activeTypes={types} activeCategory={categories} />
         </Suspense>
-        {DISPLAY_CURRENCIES.length > 1 && (
-          <Suspense>
-            <CurrencyToggle currencies={DISPLAY_CURRENCIES} activeCurrency={displayCurrency} />
-          </Suspense>
-        )}
+        <CurrencyActions currency={portfolio.currency} />
         <SyncTesouroButton />
         <ImportAllDividendsButton />
       </SetActions>
+      <PortfolioWarnings warnings={portfolio.warnings} />
 
-
-      {overallChartData.length > 0 && (
+      {chart.length > 0 && (
         <PortfolioValueChart
-          data={chartData}
+          data={chart}
           description="Weekly total portfolio value vs cost basis"
-          currency={displayCurrency}
+          currency={portfolio.currency}
         />
       )}
 
       {transactions.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-4 rounded-lg border border-dashed py-16 text-center">
-          <TrendingUpIcon className="size-10 text-muted-foreground" />
-          <div>
-            <p className="font-medium">
-              {fromDate || toDate
-                ? "No transactions in this period"
-                : "No transactions yet"}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {fromDate || toDate
-                ? "Try adjusting the date range."
-                : "Transactions will appear here once added."}
-            </p>
-          </div>
-        </div>
+        <EmptyState
+          icon={TrendingUpIcon}
+          title={
+            hasRange ? "No transactions in this period" : "No transactions yet"
+          }
+          description={
+            hasRange
+              ? "Try adjusting the date range."
+              : "Transactions will appear here once added."
+          }
+        />
       ) : (
         <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Symbol</TableHead>
-                <TableHead>Account</TableHead>
-                <TableHead className="text-right">Quantity</TableHead>
-                <TableHead className="text-right">Unit Price</TableHead>
-                <TableHead className="text-right">Fee</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {transactions.map((tx) => {
-                const total = calcTransactionTotal(tx)
-                return (
-                  <TableRow key={tx.id}>
-                    <TableCell className="text-muted-foreground">
-                      {formatDate(tx.date)}
-                    </TableCell>
-                    <TableCell>
-                      <TransactionTypeBadge type={tx.type} isDrip={tx.isDrip} />
-                    </TableCell>
-                    <TableCell className="font-mono font-medium">
-                      <Link href={`/symbol/${tx.symbol}`} className="hover:underline">
-                        {tx.symbol}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Link
-                        href={`/accounts/${tx.account.id}`}
-                        className="text-sm hover:underline"
-                      >
-                        {tx.account.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {formatNumber(tx.quantity)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {formatCurrency(tx.unitPrice, tx.account.currency)}
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground">
-                      {tx.fee > 0
-                        ? formatCurrency(tx.fee, tx.account.currency)
-                        : "—"}
-                    </TableCell>
-                    <TableCell className="text-right font-medium">
-                      {tx.type === "SELL" ? (
-                        <span className="flex items-center justify-end gap-1 text-red-600 dark:text-red-400">
-                          <MinusIcon className="size-3" />
-                          {formatCurrency(total, tx.account.currency)}
-                        </span>
-                      ) : tx.type === "DIVIDEND" ? (
-                        <span className="flex items-center justify-end gap-1 text-blue-400 dark:text-blue-600">
-                          <PlusIcon className="size-3" />
-                          {formatCurrency(total, tx.account.currency)}
-                        </span>
-                      ) : (
-                        <span className="flex items-center justify-end gap-1 text-blue-600 dark:text-blue-400">
-                          <PlusIcon className="size-3" />
-                          {formatCurrency(total, tx.account.currency)}
-                        </span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+          <TransactionTable
+            transactions={transactions}
+            showSymbol
+            showAccount
+            showDetails
+          />
         </div>
       )}
     </Page>
