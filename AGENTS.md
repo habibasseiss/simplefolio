@@ -40,6 +40,8 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
   there, never helpers.
 - Pages that show portfolio totals use `loadPortfolio`. Don't recompute
   positions, prices or rates in a page.
+- `skills/simplefolio/SKILL.md` documents `/api/agent/*`. Update it whenever a
+  filter or field changes.
 - `src/generated/` is Prisma output. Never edit it.
 
 ## Rules that keep the numbers right

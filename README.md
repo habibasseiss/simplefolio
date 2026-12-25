@@ -110,7 +110,7 @@ Runs the full stack — Next.js app + PostgreSQL — in containers.
 docker compose up --build
 ```
 
-- The app is available at [http://localhost:3000](http://localhost:3000).
+- The app is available at [http://localhost:3005](http://localhost:3005).
 - On startup the container automatically runs `prisma migrate deploy` to apply any pending migrations before serving traffic.
 - Database data is persisted in a Docker volume (`postgres_data`).
 
@@ -125,6 +125,26 @@ To also wipe all data:
 ```bash
 docker compose down -v
 ```
+
+---
+
+## Use with an AI agent
+
+A coding agent can answer questions about your portfolio through two read-only JSON endpoints:
+
+- `GET /api/agent/portfolio`: totals, returns, accounts, holdings and dividends per year
+- `GET /api/agent/transactions`: transactions, filtered by symbol, account, type and date
+
+The skill in [`skills/simplefolio`](skills/simplefolio/SKILL.md) teaches an agent to use them. To install it for Claude Code, run this from the repository root:
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/simplefolio" ~/.claude/skills/simplefolio
+```
+
+Other agents have their own skills folder. The skill expects the app at `http://localhost:3005`; set `SIMPLEFOLIO_URL` in the agent's environment to use another address.
+
+Like the app's pages, these endpoints have no login. Anyone who can reach the app can read them.
 
 ---
 
