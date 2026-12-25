@@ -97,7 +97,9 @@ export interface AgentTaxReport {
   warnings: string[];
   totals: TaxTotals;
   assets: AssetSummary[];
-  sales: Dated<CapitalGainEvent>[];
+  sales: (Omit<Dated<CapitalGainEvent>, "settlementDate"> & {
+    settlementDate: string;
+  })[];
   dividends: DividendSummary[];
   assetResults: AssetTaxResult[];
   conversions: Dated<PtaxEvent>[];
@@ -210,7 +212,10 @@ export async function getAgentTaxReport(
     warnings: taxWarnings(report, baseYear, isYearOver),
     totals: report.totals,
     assets: report.assets,
-    sales: report.capitalGains.map(withIsoDate),
+    sales: report.capitalGains.map((sale) => ({
+      ...withIsoDate(sale),
+      settlementDate: toIsoDate(sale.settlementDate),
+    })),
     dividends: report.dividends,
     assetResults: report.assetResults,
     conversions: report.ptaxHistory.map(withIsoDate),
@@ -241,7 +246,7 @@ function taxWarnings(
   }
   if (yearEndTransactions.length > 0) {
     warnings.push(
-      `Dividends or sales recorded in December of ${baseYear - 1} or ${baseYear} are counted in that year, but belong to the next one if the money arrived in January: ${symbolsOf(yearEndTransactions)}. Check the payment dates.`,
+      `Dividends recorded in December of ${baseYear - 1} or ${baseYear} are counted in that year, but belong to the next one if they were paid in January: ${symbolsOf(yearEndTransactions)}. Check the payment dates.`,
     );
   }
   if (baseYear < FIRST_ANNUAL_TAX_YEAR) {

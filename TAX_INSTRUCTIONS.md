@@ -26,17 +26,20 @@ Maintain a year-end position per asset to populate the **Bens e Direitos** secti
    - Use the **PTAX selling rate** (*cotação de venda*) published by the Banco Central do Brasil on the transaction date
    - If no rate exists for that date (weekend/holiday), use the last prior business day's rate
 
-2. **Store cost at transaction time (immutable)**
+2. **Keep the historical cost of assets bought before 2024**
+   - This applies to money originally earned in Brazil, without the 2024 revaluation option (Abex)
+
+3. **Store cost at transaction time (immutable)**
    - Do not recompute later using updated exchange rates
 
-3. **Accumulate cost basis**
+4. **Accumulate cost basis**
 
    ```
    total_cost_brl = sum(all purchase BRL amounts)
    total_quantity = sum(all purchased quantities)
    ```
 
-4. **Handle partial sales (average cost method)**
+5. **Handle partial sales (average cost method)**
 
    ```
    avg_cost       = total_cost_brl / total_quantity
@@ -45,7 +48,7 @@ Maintain a year-end position per asset to populate the **Bens e Direitos** secti
    remaining_qty  = total_quantity - quantity_sold
    ```
 
-5. **Do NOT mark to market**
+6. **Do NOT mark to market**
    - Ignore current market value
    - Use historical cost only
 
@@ -69,7 +72,11 @@ sale_value_brl = sale_amount_usd × PTAX_selling_rate (transaction date)
 
 > Use the **PTAX selling rate** (*cotação de venda*) for both the sale and the original acquisition cost (Lei 14.754/2023, art. 15; IN RFB 2.180/2024, art. 57) [1, 2, 3, 4]. Up to 2023, sales used the buying rate [7]. A Finance Ministry Q&A says buying rate for the cost [5], but the law and the later guidance prevail.
 >
-> **Transaction or settlement date:** official guidance is not consistent for foreign assets: the Finance Ministry mentions the settlement date for proceeds [5, Q21], while for Brazilian exchanges Receita uses the trade date and defers the tax to settlement [3, Q745]. This project uses the transaction date and points out late-December sales that may settle in January.
+> **Transaction or settlement date:** the exchange rate is the one of the transaction date, but a sale is income of the year in which it **settles**, because income is taxed when received (IN RFB 2.180/2024, art. 10) [2]. A sale of late December that settles in January belongs to the next year, and the asset stays in *Bens e Direitos* at cost on December 31.
+>
+> An accountant confirmed the settlement year as the more defensible reading for US ETFs in cash accounts. Some ambiguity remains, since Receita has not addressed this case: the Finance Ministry mentions the settlement date for proceeds [5, Q21], while for Brazilian exchanges Receita uses the trade date and defers the tax to settlement [3, Q745].
+>
+> The settlement date is estimated: one business day after the trade for US markets (two before 28 May 2024) and two for other markets. Review this when European markets move to one day, planned for October 2027.
 
 ### Step 2: Determine Cost Basis
 
@@ -164,7 +171,7 @@ This is how Receita's IRPF 2026 program calculates it [6]; Nomad's guide shows a
 
 - The credit of one asset cannot be used for another (IN RFB 2.180/2024, art. 12 § 2) [2]
 - Tax withheld by the US is creditable by reciprocity, except state and municipal taxes [3, Q142]
-- Whether a dividend's excess credit may cover a gain on the same asset is unclear in the law; the program allows it
+- A dividend's excess credit may cover a gain on the **same asset in the same year**. The law does not say so expressly, but an accountant confirmed this reading, based on IN RFB 2.180/2024, art. 12, and on how the program works [2, 6]
 - **Tax that can be refunded abroad gives no credit** (Lei 14.754/2023, art. 4 § 3) [1]. US interest-related dividends, such as those of Treasury bill ETFs, are exempt from the 30% withholding [10, 11, 12], so tax withheld from them is probably refundable. Mark these assets on the Reports page
 
 - Excess foreign tax is **not refundable** and **cannot be carried forward**

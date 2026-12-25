@@ -1,4 +1,3 @@
-import { addDays } from "@/domain/dates";
 import {
   applyTrade,
   averageCost,
@@ -9,6 +8,7 @@ import {
 } from "@/domain/portfolio/position";
 import type { LedgerEntry } from "@/domain/portfolio/types";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
+import { estimateSettlementDate } from "./settlement";
 
 const TAX_RATE = 0.15;
 /** When Lei 14.754/2023 took effect; earlier years had monthly rules. */
@@ -24,7 +24,10 @@ export interface AssetSummary {
 }
 
 export interface CapitalGainEvent {
+  /** Trade date, which sets the exchange rate. */
   date: Date;
+  /** Estimated; its year is the one the sale is taxed in. */
+  settlementDate: Date;
   symbol: string;
   quantity: number;
   saleValueBrl: number;
@@ -120,7 +123,7 @@ export interface TaxTotals {
   lossCarriedForwardBrl: number | null;
 }
 
-/** A transaction whose money may have arrived in the following year. */
+/** A dividend that may have been paid in the following year. */
 export interface YearEndTransaction {
   symbol: string;
   date: Date;
@@ -150,9 +153,12 @@ export interface PtaxQuote {
 }
 
 interface TrackedAsset {
+  /** After every recorded trade, settled or not. */
   position: Position;
   /** Cost basis at the end of the year before the base year. */
   prevYearCost: number;
+  /** Sold in the base year but settled later, so still held on December 31. */
+  unsettled: Position;
 }
 
 /** What one asset earned in one year, in BRL. */
@@ -174,13 +180,15 @@ export function buildTaxReport<T extends LedgerEntry>(
   refundableSymbols: ReadonlySet<string> = new Set(),
 ): TaxReport {
   const ledger = sortLedger(transactions).map((tx) => {
-    const year = tx.date.getUTCFullYear();
+    const year = taxYearOf(tx);
     return {
       tx,
       quote: rateFor(tx),
       year,
       // Earlier years of the annual regime can leave losses to carry forward.
-      hasIncome: year === baseYear || year >= FIRST_ANNUAL_TAX_YEAR,
+      hasIncome:
+        year === baseYear ||
+        (year >= FIRST_ANNUAL_TAX_YEAR && year < baseYear),
     };
   });
 
@@ -222,6 +230,7 @@ export function buildTaxReport<T extends LedgerEntry>(
       const asset = getOrCreate(assets, tx.symbol, () => ({
         position: emptyPosition(),
         prevYearCost: 0,
+        unsettled: emptyPosition(),
       }));
       const heldQuantity = asset.position.shares;
       const isUncovered =
@@ -231,10 +240,17 @@ export function buildTaxReport<T extends LedgerEntry>(
         const { symbol, date, quantity } = tx;
         uncoveredSales.push({ symbol, date, quantity, heldQuantity });
       }
+      const heldCost = asset.position.cost;
       const releasedCost = applyTrade(asset.position, tx, rate);
       clearIfSoldOut(asset.position);
 
-      if (!inBaseYear) asset.prevYearCost = asset.position.cost;
+      const isTradedBefore = tx.date.getUTCFullYear() < baseYear;
+      if (isTradedBefore && year < baseYear) {
+        asset.prevYearCost += asset.position.cost - heldCost;
+      } else if (!isTradedBefore && year > baseYear) {
+        asset.unsettled.shares += heldQuantity - asset.position.shares;
+        asset.unsettled.cost += heldCost - asset.position.cost;
+      }
       if (tx.type === "SELL" && hasIncome) {
         const gain = toCapitalGain(tx, rate, isUncovered ? null : releasedCost);
         getIncome().salesGain += gain.gainLossBrl ?? 0;
@@ -368,21 +384,16 @@ function taxTotals(
   };
 }
 
-/**
- * Income is taxed in the year it is received. Sales can take two business days
- * to settle. Imported dividends carry the ex-date, up to weeks before payment.
- */
-function mayArriveNextYear({ type, date }: LedgerEntry): boolean {
-  if (date.getUTCMonth() !== 11) return false;
-  if (type === "DIVIDEND") return true;
-  if (type !== "SELL") return false;
+/** Income is taxed in the year it is received, so a sale waits for settlement. */
+function taxYearOf({ type, symbol, date }: LedgerEntry): number {
+  const received =
+    type === "SELL" ? estimateSettlementDate(symbol, date) : date;
+  return received.getUTCFullYear();
+}
 
-  let settlement = date;
-  for (let businessDays = 0; businessDays < 2; ) {
-    settlement = addDays(settlement, 1);
-    if (settlement.getUTCDay() % 6 !== 0) businessDays++;
-  }
-  return settlement.getUTCFullYear() > date.getUTCFullYear();
+/** Imported dividends carry the ex-date, which can be weeks before payment. */
+function mayArriveNextYear({ type, date }: LedgerEntry): boolean {
+  return type === "DIVIDEND" && date.getUTCMonth() === 11;
 }
 
 function sumOf<T>(
@@ -454,6 +465,7 @@ function toCapitalGain(
   const saleValueBrl = foreignValue(tx) * rate;
   return {
     date: tx.date,
+    settlementDate: estimateSettlementDate(tx.symbol, tx.date),
     symbol: tx.symbol,
     quantity: tx.quantity,
     saleValueBrl,
@@ -492,17 +504,25 @@ function summarizeAssets(
   assets: ReadonlyMap<string, TrackedAsset>,
 ): AssetSummary[] {
   return [...assets]
-    .filter(
-      ([, { position, prevYearCost }]) =>
-        position.shares > 0 || prevYearCost > 0,
-    )
-    .map(([symbol, { position, prevYearCost }]) => ({
+    .map(([symbol, { position, unsettled, prevYearCost }]) => ({
       symbol,
-      quantity: position.shares,
-      totalCostBrl: position.cost,
-      avgCostBrl: averageCost(position),
+      prevYearCost,
+      closing: {
+        shares: position.shares + unsettled.shares,
+        cost: position.cost + unsettled.cost,
+      },
+    }))
+    .filter(
+      ({ closing, prevYearCost }) =>
+        closing.shares > 0 || prevYearCost > ZERO_POSITION_EPSILON,
+    )
+    .map(({ symbol, closing, prevYearCost }) => ({
+      symbol,
+      quantity: closing.shares,
+      totalCostBrl: closing.cost,
+      avgCostBrl: averageCost(closing),
       prevYearTotalCostBrl: prevYearCost,
-      variationBrl: position.cost - prevYearCost,
+      variationBrl: closing.cost - prevYearCost,
     }))
     .sort(bySymbol);
 }

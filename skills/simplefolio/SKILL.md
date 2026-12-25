@@ -99,7 +99,11 @@ What the figures mean:
   transaction's date, not today's rate, so they don't match the overview.
 - `assets` is for "Bens e Direitos": quantity and average cost on December 31
   of `baseYear`, and the cost a year earlier. It is cost, not market value.
-- `sales` lists each sale after fees. There is no tax per sale.
+- `sales` lists each sale after fees. There is no tax per sale. A sale belongs
+  to the year of its `settlementDate`, which is estimated, but uses the PTAX
+  rate of its trade `date`. If it was traded in December and settles in
+  January, it is in the next year's report, and the shares are still in
+  `assets` on December 31.
 - `dividends` has one entry per symbol and currency. `gross` and `taxWithheld`
   are in that `currency`.
 - `assetResults` shows how the tax is calculated, following the Brazilian tax
@@ -118,9 +122,9 @@ What the figures mean:
 
 Limits to mention when they affect the answer:
 
-- Rates and years follow the recorded date, and imported dividends are recorded
-  on the ex-date. `yearEndTransactions` lists December dividends and sales whose
-  money may have arrived in January, which would move them to the next year.
+- Dividends count in the year of their recorded date, and imported ones are
+  recorded on the ex-date. `yearEndTransactions` lists December dividends, which
+  belong to the next year if they were paid in January.
   Ask the user to check the payment dates, but don't suggest changing a
   dividend's date: the next import could add it again.
 - `previousLossesBrl` comes only from sales recorded in the app since 2024. It
@@ -128,8 +132,11 @@ Limits to mention when they affect the answer:
 - The credit assumes that the foreign tax can be credited in Brazil, unless the
   asset is marked as refundable. Funds that pay mostly US interest, such as
   Treasury bill ETFs, probably need that mark.
-- The law is unclear on whether a dividend's excess credit can cover a gain on
-  the same asset. The report allows it, as the IRPF program does.
+- A dividend's excess credit can cover a gain on the same asset in the same
+  year. The law doesn't address this or the settlement year expressly; the
+  report follows an accountant's reading.
+- It does not calculate the minimum tax on yearly income above R$600,000
+  (IRPFM), which applies from 2026.
 - It covers only what is recorded: not interest on cash, for example.
 
 It is an estimate, not professional tax advice. Say so, and suggest that the

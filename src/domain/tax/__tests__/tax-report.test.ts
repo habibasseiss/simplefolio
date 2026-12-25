@@ -410,19 +410,13 @@ describe("buildTaxReport", () => {
     });
   });
 
-  it("points out transactions that may belong to the next year", () => {
-    const at = (type: Entry["type"], symbol: string, date: string) =>
-      entry({ type, symbol, quantity: 1, date: new Date(date) });
+  it("points out December dividends, which may be paid in January", () => {
     const { yearEndTransactions } = report(
-      entry({ type: "BUY", symbol: "AAA", date: new Date("2024-01-10") }),
-      at("SELL", "AAA", "2024-12-31"),
-      at("DIVIDEND", "AAA", "2024-12-20"),
-      at("DIVIDEND", "AAA", "2025-11-30"),
-      at("DIVIDEND", "AAA", "2025-12-01"),
-      // Two business days later is still in 2025, and then in 2026
-      at("SELL", "AAA", "2025-12-29"),
-      at("SELL", "AAA", "2025-12-30"),
-      at("BUY", "AAA", "2025-12-31"),
+      dividend({ date: new Date("2024-12-20") }),
+      dividend({ date: new Date("2025-11-30") }),
+      dividend({ date: new Date("2025-12-01") }),
+      entry({ type: "BUY", date: new Date("2025-12-31") }),
+      entry({ type: "SELL", date: new Date("2025-12-31") }),
     );
 
     expect(
@@ -432,9 +426,111 @@ describe("buildTaxReport", () => {
       ]),
     ).toEqual([
       ["DIVIDEND", "2024-12-20"],
-      ["SELL", "2024-12-31"],
       ["DIVIDEND", "2025-12-01"],
-      ["SELL", "2025-12-30"],
     ]);
+  });
+
+  describe("a sale that settles in the next year", () => {
+    const entries = [
+      entry({ type: "BUY", date: new Date("2025-01-10") }),
+      entry({
+        type: "SELL",
+        quantity: 4,
+        unitPrice: 150,
+        date: new Date("2025-12-31"),
+        rate: { buy: 5, sell: 6 },
+      }),
+    ];
+    const reportOf = (year: number, ledger = entries) =>
+      buildTaxReport(year, ledger, (tx) => tx.rate);
+
+    it("is not income of the year it was traded in", () => {
+      const { capitalGains, totals, ptaxHistory } = reportOf(2025);
+
+      expect(capitalGains).toEqual([]);
+      expect(ptaxHistory.map(({ type }) => type)).toEqual(["BUY"]);
+      expect(totals.taxOwedBrl).toBe(0);
+    });
+
+    it("is income of the next year, at the rate of the trade date", () => {
+      const { capitalGains, totals } = reportOf(2026);
+
+      expect(capitalGains).toEqual([
+        {
+          date: new Date("2025-12-31"),
+          settlementDate: new Date("2026-01-02"),
+          symbol: "MSFT",
+          quantity: 4,
+          saleValueBrl: 3600,
+          costBrl: 2000,
+          gainLossBrl: 1600,
+        },
+      ]);
+      expect(totals.taxOwedBrl).toBeCloseTo(240);
+    });
+
+    it("keeps the shares in the balance of December 31", () => {
+      expect(reportOf(2025).assets[0]).toMatchObject({
+        quantity: 10,
+        totalCostBrl: 5000,
+        avgCostBrl: 500,
+      });
+      expect(reportOf(2026).assets[0]).toMatchObject({
+        quantity: 6,
+        totalCostBrl: 3000,
+        prevYearTotalCostBrl: 5000,
+      });
+    });
+
+    it("keeps an asset in the balance after selling all of it", () => {
+      const soldOut = [entries[0], { ...entries[1], quantity: 10 }];
+
+      expect(reportOf(2025, soldOut).assets[0]).toMatchObject({
+        quantity: 10,
+        totalCostBrl: 5000,
+      });
+      expect(reportOf(2026, soldOut).assets[0]).toMatchObject({
+        quantity: 0,
+        prevYearTotalCostBrl: 5000,
+      });
+    });
+
+    it("needs no rate until then", () => {
+      const withoutRate = [entries[0], { ...entries[1], rate: null }];
+
+      expect(reportOf(2025, withoutRate).missingRates).toEqual([]);
+      expect(reportOf(2026, withoutRate).missingRates).toHaveLength(1);
+    });
+
+    it("carries its loss forward from the year it settles in", () => {
+      const loss = [entries[0], { ...entries[1], unitPrice: 50 }];
+
+      expect(reportOf(2025, loss).totals.lossCarriedForwardBrl).toBe(0);
+      expect(reportOf(2026, loss).totals.lossCarriedForwardBrl).toBeCloseTo(800);
+      expect(reportOf(2027, loss).totals.previousLossesBrl).toBeCloseTo(800);
+    });
+  });
+
+  it.each([
+    // US markets settle in one business day since May 28, 2024
+    ["VT", "2025-12-30", 2025],
+    ["VT", "2025-12-31", 2026],
+    ["VT", "2023-12-28", 2024],
+    // Over a weekend: December 31, 2028 is a Sunday
+    ["VT", "2028-12-28", 2028],
+    ["VT", "2028-12-29", 2029],
+    // Other markets take two
+    ["VWRA.L", "2025-12-29", 2025],
+    ["VWRA.L", "2025-12-30", 2026],
+  ])("counts a sale of %s on %s in %i", (symbol, date, year) => {
+    const ledger = [
+      entry({ type: "BUY", symbol, date: new Date("2023-01-10") }),
+      entry({ type: "SELL", symbol, date: new Date(date) }),
+    ];
+    const salesIn = (baseYear: number) =>
+      buildTaxReport(baseYear, ledger, (tx) => tx.rate).capitalGains.length;
+
+    expect(salesIn(year)).toBe(1);
+    expect(salesIn(year === Number(date.slice(0, 4)) ? year + 1 : year - 1)).toBe(0);
   });
 });

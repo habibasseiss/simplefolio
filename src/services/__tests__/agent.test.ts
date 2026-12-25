@@ -277,7 +277,14 @@ describe("getAgentTaxReport", () => {
       warnings: [],
       totals: { salesNetGainBrl: 2550, previousLossesBrl: 0 },
       assets: [{ symbol: "VT", quantity: 5, totalCostBrl: 2550 }],
-      sales: [{ date: "2025-03-01", symbol: "VT", gainLossBrl: 2550 }],
+      sales: [
+        {
+          date: "2025-03-01",
+          settlementDate: "2025-03-03",
+          symbol: "VT",
+          gainLossBrl: 2550,
+        },
+      ],
       dividends: [{ symbol: "VT", currency: "USD", gross: 20, taxWithheldBrl: 30 }],
       assetResults: [{ symbol: "VT", incomeBrl: 2652, foreignTaxCreditBrl: 30 }],
       missingRates: [],

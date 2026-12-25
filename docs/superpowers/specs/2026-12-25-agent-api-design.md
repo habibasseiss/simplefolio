@@ -60,7 +60,7 @@ because average cost spans every account outside BRL.
 - `assets`, `sales`, `dividends`, `assetResults` (the tax base of each asset)
   and `conversions` (the PTAX rate behind each figure)
 - `missingRates` and `uncoveredSales`: what is left out of the totals
-- `yearEndTransactions`: what may belong to the next year
+- `yearEndTransactions`: December dividends that may belong to the next year
 
 Amounts in reais end in `Brl`. Tax is `null` for years before 2024.
 
