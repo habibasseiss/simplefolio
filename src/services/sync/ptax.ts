@@ -6,7 +6,7 @@ import {
   savePtaxRates,
 } from "@/data/fx-rates";
 import {
-  findForeignTradeDates,
+  findForeignRateDates,
   findTransactionsWithoutSnapshot,
   setFxSnapshot,
 } from "@/data/transactions";
@@ -34,9 +34,9 @@ export interface FxBackfillResult {
   skipped: number;
 }
 
-/** Stores the official rate of every trade date that does not have one yet. */
+/** Stores the official rate of every date that needs one and does not have it. */
 export async function syncPtaxRates(userId: string): Promise<PtaxSyncResult> {
-  const datesByCurrency = await findForeignTradeDates(userId);
+  const datesByCurrency = await findForeignRateDates(userId);
   const stored = await loadPtaxRates([...datesByCurrency.keys()]);
   const result: PtaxSyncResult = { synced: 0, skipped: 0, errors: [] };
 

@@ -91,6 +91,7 @@ export default async function ReportsPage(props: {
           title="Ganho de Capital (Venda)"
           columns={[
             { label: "Data da Venda" },
+            { label: "Liquidação (estimada)" },
             { label: "Ativo" },
             { label: "Quantidade Vendida", numeric: true },
             { label: "Valor de Venda (BRL)", numeric: true },
@@ -101,7 +102,8 @@ export default async function ReportsPage(props: {
         >
           {data.capitalGains.map((gain, i) => (
             <TableRow key={i}>
-              <TableCell>{gain.date.toLocaleDateString("pt-BR", { timeZone: "UTC" })}</TableCell>
+              <TableCell>{formatDay(gain.date)}</TableCell>
+              <TableCell>{formatDay(gain.settlementDate)}</TableCell>
               <TableCell className="font-medium">{gain.symbol}</TableCell>
               <TableCell className="text-right">{gain.quantity.toFixed(4)}</TableCell>
               <TableCell className="text-right">{formatBRL(gain.saleValueBrl)}</TableCell>
@@ -113,7 +115,7 @@ export default async function ReportsPage(props: {
           ))}
           {data.capitalGains.length > 0 && (
             <TableRow className="font-bold bg-muted/50">
-              <TableCell colSpan={5}>RESULTADO LÍQUIDO DO ANO</TableCell>
+              <TableCell colSpan={6}>RESULTADO LÍQUIDO DO ANO</TableCell>
               <TableCell className={`text-right ${gainColor(totals.salesNetGainBrl)}`}>{formatBRL(totals.salesNetGainBrl)}</TableCell>
             </TableRow>
           )}
@@ -228,6 +230,9 @@ export default async function ReportsPage(props: {
 const formatBRL = (value: number | null) =>
   value === null ? "–" : formatCurrency(value, "BRL");
 
+const formatDay = (date: Date) =>
+  date.toLocaleDateString("pt-BR", { timeZone: "UTC" });
+
 function gainColor(value: number | null): string {
   if (value === null) return "";
   return value >= 0 ? "text-emerald-600" : "text-rose-600";
@@ -299,7 +304,8 @@ function MissingRatesWarning({ missingRates }: { missingRates: MissingRate[] }) 
     >
       Estes ativos foram omitidos das tabelas e dos totais:{" "}
       <strong>{symbolList(missingRates)}</strong>. Execute &quot;Sync All&quot;
-      em Settings para buscar as cotações e abra o relatório novamente.
+      em Settings para buscar as cotações e abra o relatório novamente. A
+      cotação de uma venda recente só existe depois da liquidação.
     </ReportWarning>
   );
 }
@@ -332,11 +338,11 @@ function YearEndNote({
   return (
     <div role="note" className="rounded-lg border bg-muted px-4 py-3 text-sm">
       <p className="font-medium">
-        Confira operações de dezembro de {baseYear - 1} e {baseYear}
+        Confira os dividendos de dezembro de {baseYear - 1} e {baseYear}
       </p>
       <p className="mt-1">
-        Dividendos e vendas de <strong>{symbolList(transactions)}</strong> foram
-        contados no ano da data registrada. Se o dinheiro chegou só em janeiro,
+        Os dividendos de <strong>{symbolList(transactions)}</strong> foram
+        contados no ano da data registrada. Se foram pagos só em janeiro,
         pertencem ao ano seguinte. Dividendos importados usam a data ex.
       </p>
     </div>

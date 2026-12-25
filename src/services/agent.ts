@@ -84,8 +84,8 @@ export interface AgentTransaction {
   notes: string | null;
 }
 
-/** The same event with its date as YYYY-MM-DD. */
-type Dated<T> = Omit<T, "date"> & { date: string };
+/** The same event with its dates as YYYY-MM-DD. */
+type WithIsoDates<T> = { [K in keyof T]: T[K] extends Date ? string : T[K] };
 
 export interface AgentTaxReport {
   asOf: string;
@@ -97,14 +97,14 @@ export interface AgentTaxReport {
   warnings: string[];
   totals: TaxTotals;
   assets: AssetSummary[];
-  sales: Dated<CapitalGainEvent>[];
+  sales: WithIsoDates<CapitalGainEvent>[];
   dividends: DividendSummary[];
   assetResults: AssetTaxResult[];
-  conversions: Dated<PtaxEvent>[];
-  missingRates: Dated<MissingRate>[];
-  uncoveredSales: Dated<UncoveredSale>[];
+  conversions: WithIsoDates<PtaxEvent>[];
+  missingRates: WithIsoDates<MissingRate>[];
+  uncoveredSales: WithIsoDates<UncoveredSale>[];
   /** May belong to the year after their date; `warnings` explains it. */
-  yearEndTransactions: Dated<YearEndTransaction>[];
+  yearEndTransactions: WithIsoDates<YearEndTransaction>[];
 }
 
 /** Null when the requested account does not exist. */
@@ -210,13 +210,13 @@ export async function getAgentTaxReport(
     warnings: taxWarnings(report, baseYear, isYearOver),
     totals: report.totals,
     assets: report.assets,
-    sales: report.capitalGains.map(withIsoDate),
+    sales: report.capitalGains.map(withIsoDates),
     dividends: report.dividends,
     assetResults: report.assetResults,
-    conversions: report.ptaxHistory.map(withIsoDate),
-    missingRates: report.missingRates.map(withIsoDate),
-    uncoveredSales: report.uncoveredSales.map(withIsoDate),
-    yearEndTransactions: report.yearEndTransactions.map(withIsoDate),
+    conversions: report.ptaxHistory.map(withIsoDates),
+    missingRates: report.missingRates.map(withIsoDates),
+    uncoveredSales: report.uncoveredSales.map(withIsoDates),
+    yearEndTransactions: report.yearEndTransactions.map(withIsoDates),
   };
 }
 
@@ -228,7 +228,7 @@ function taxWarnings(
   const warnings: string[] = [];
   if (missingRates.length > 0) {
     warnings.push(
-      `PTAX rates are missing, so these symbols are left out of every table and total: ${symbolsOf(missingRates)}. Run "Sync All" in Settings.`,
+      `PTAX rates are missing, so these symbols are left out of every table and total: ${symbolsOf(missingRates)}. Run "Sync All" in Settings. The rate of a recent sale exists only after it settles.`,
     );
   }
   if (uncoveredSales.length > 0) {
@@ -241,7 +241,7 @@ function taxWarnings(
   }
   if (yearEndTransactions.length > 0) {
     warnings.push(
-      `Dividends or sales recorded in December of ${baseYear - 1} or ${baseYear} are counted in that year, but belong to the next one if the money arrived in January: ${symbolsOf(yearEndTransactions)}. Check the payment dates.`,
+      `Dividends recorded in December of ${baseYear - 1} or ${baseYear} are counted in that year, but belong to the next one if they were paid in January: ${symbolsOf(yearEndTransactions)}. Check the payment dates.`,
     );
   }
   if (baseYear < FIRST_ANNUAL_TAX_YEAR) {
@@ -256,8 +256,13 @@ function symbolsOf(items: readonly { symbol: string }[]): string {
   return [...new Set(items.map(({ symbol }) => symbol))].sort().join(", ");
 }
 
-function withIsoDate<T extends { date: Date }>(item: T): Dated<T> {
-  return { ...item, date: toIsoDate(item.date) };
+function withIsoDates<T extends object>(item: T): WithIsoDates<T> {
+  return Object.fromEntries(
+    Object.entries(item).map(([key, value]) => [
+      key,
+      value instanceof Date ? toIsoDate(value) : value,
+    ]),
+  ) as WithIsoDates<T>;
 }
 
 function toAgentTransaction(tx: TransactionRow): AgentTransaction {

@@ -6,7 +6,7 @@ import {
   savePtaxRates,
 } from "@/data/fx-rates";
 import {
-  findForeignTradeDates,
+  findForeignRateDates,
   findTransactionsWithoutSnapshot,
   setFxSnapshot,
 } from "@/data/transactions";
@@ -51,11 +51,11 @@ afterEach(() => vi.useRealTimers());
 describe("syncPtaxRates", () => {
   const trades = (...dates: string[]) =>
     vi
-      .mocked(findForeignTradeDates)
+      .mocked(findForeignRateDates)
       .mockResolvedValue(new Map([["USD", dates.map(day)]]));
 
   it("does nothing without foreign transactions", async () => {
-    vi.mocked(findForeignTradeDates).mockResolvedValue(new Map());
+    vi.mocked(findForeignRateDates).mockResolvedValue(new Map());
     expect(await syncPtaxRates("u")).toEqual({
       synced: 0,
       skipped: 0,
@@ -100,7 +100,7 @@ describe("syncPtaxRates", () => {
   });
 
   it("reports a failing currency and continues", async () => {
-    vi.mocked(findForeignTradeDates).mockResolvedValue(
+    vi.mocked(findForeignRateDates).mockResolvedValue(
       new Map([
         ["EUR", [day(HOLIDAY)]],
         ["USD", [day(HOLIDAY)]],

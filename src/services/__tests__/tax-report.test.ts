@@ -26,6 +26,8 @@ function transaction(overrides: Partial<TransactionRow>) {
   } as TransactionRow;
 }
 
+const snapshot = { "USD/BRL": { source: "PTAX", buy: 5, sell: 5.1 } };
+
 const storedRate = {
   date: new Date("2025-08-01"),
   currency: "USD",
@@ -68,6 +70,37 @@ describe("getTaxReport", () => {
     expect(assets[0].totalCostBrl).toBeCloseTo(4900);
     expect(dividends[0].grossBrl).toBeCloseTo(49);
     expect(loadPtaxRates).toHaveBeenCalledTimes(1);
+  });
+
+  it("converts a sale at the rate of its settlement date", async () => {
+    vi.mocked(loadPtaxRates).mockResolvedValue(
+      new FxRateTable([
+        storedRate,
+        { ...storedRate, date: new Date("2025-08-04"), sellRate: 5.5 },
+      ]),
+    );
+    vi.mocked(findTransactions).mockResolvedValue([
+      transaction({ date: new Date("2025-07-01"), fxSnapshots: snapshot }),
+      transaction({ type: "SELL", fxSnapshots: snapshot }),
+    ]);
+    const { capitalGains } = await getTaxReport("user-1", 2025);
+    expect(capitalGains[0].saleValueBrl).toBeCloseTo(5500);
+    expect(loadPtaxRates).toHaveBeenCalledWith(["USD"]);
+  });
+
+  it("reports a sale without the rate of its settlement date", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([
+      transaction({ date: new Date("2025-07-01"), fxSnapshots: snapshot }),
+      transaction({ type: "SELL", fxSnapshots: snapshot }),
+    ]);
+    const { missingRates } = await getTaxReport("user-1", 2025);
+    expect(missingRates).toMatchObject([
+      {
+        type: "SELL",
+        date: new Date("2025-08-01"),
+        rateDate: new Date("2025-08-04"),
+      },
+    ]);
   });
 
   it("reports a date without its own rate instead of borrowing one", async () => {

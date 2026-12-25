@@ -243,7 +243,17 @@ describe("getAgentTaxReport", () => {
   const fxSnapshots = { "USD/BRL": { source: "PTAX", buy: 5, sell: 5.1 } };
 
   beforeEach(() => {
-    vi.mocked(loadPtaxRates).mockResolvedValue(new FxRateTable([]));
+    // Settlement dates of the sales below; the rest use their snapshot.
+    vi.mocked(loadPtaxRates).mockResolvedValue(
+      new FxRateTable(
+        ["2025-02-03", "2025-03-03"].map((date) => ({
+          date: new Date(date),
+          currency: "USD",
+          buyRate: 5,
+          sellRate: 5.1,
+        })),
+      ),
+    );
     vi.mocked(findRefundableSymbols).mockResolvedValue(new Set());
   });
 
@@ -277,7 +287,14 @@ describe("getAgentTaxReport", () => {
       warnings: [],
       totals: { salesNetGainBrl: 2550, previousLossesBrl: 0 },
       assets: [{ symbol: "VT", quantity: 5, totalCostBrl: 2550 }],
-      sales: [{ date: "2025-03-01", symbol: "VT", gainLossBrl: 2550 }],
+      sales: [
+        {
+          date: "2025-03-01",
+          settlementDate: "2025-03-03",
+          symbol: "VT",
+          gainLossBrl: 2550,
+        },
+      ],
       dividends: [{ symbol: "VT", currency: "USD", gross: 20, taxWithheldBrl: 30 }],
       assetResults: [{ symbol: "VT", incomeBrl: 2652, foreignTaxCreditBrl: 30 }],
       missingRates: [],
@@ -288,6 +305,7 @@ describe("getAgentTaxReport", () => {
     expect(report.conversions).toHaveLength(3);
     expect(report.conversions[0]).toEqual({
       date: "2025-02-01",
+      rateDate: "2025-02-01",
       type: "BUY",
       symbol: "VT",
       currency: "USD",
@@ -327,7 +345,13 @@ describe("getAgentTaxReport", () => {
       isComplete: false,
       warnings: [expect.stringMatching(/PTAX.*VT/)],
       missingRates: [
-        { symbol: "VT", date: "2025-02-01", type: "BUY", currency: "USD" },
+        {
+          symbol: "VT",
+          date: "2025-02-01",
+          rateDate: "2025-02-01",
+          type: "BUY",
+          currency: "USD",
+        },
       ],
       assets: [],
     });
