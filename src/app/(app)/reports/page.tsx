@@ -10,7 +10,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getCurrentUserId } from "@/data/user";
-import type { MissingRate } from "@/domain/tax/tax-report";
+import {
+  FIRST_ANNUAL_TAX_YEAR,
+  type MissingRate,
+  type UncoveredSale,
+} from "@/domain/tax/tax-report";
 import { formatCurrency } from "@/lib/format";
 import { getTaxReport } from "@/services/tax-report";
 import { Children, type ReactNode } from "react";
@@ -28,8 +32,7 @@ export default async function ReportsPage(props: {
 
   const data = await getTaxReport(getCurrentUserId(), baseYear);
 
-  const totalAssetsBrl = sumOf(data.assets, (a) => a.totalCostBrl);
-  const totalTaxesBrl = sumOf(data.capitalGains, (g) => g.tax15Brl);
+  const { totals } = data;
 
   return (
     <Page>
@@ -42,6 +45,7 @@ export default async function ReportsPage(props: {
 
       <div className="flex flex-col gap-8 pb-12">
         <MissingRatesWarning missingRates={data.missingRates} />
+        <UncoveredSalesWarning uncoveredSales={data.uncoveredSales} />
 
         {/* RESUMO POR ATIVO */}
         <ReportTable
@@ -71,10 +75,10 @@ export default async function ReportsPage(props: {
           {data.assets.length > 0 && (
             <TableRow className="font-bold bg-muted/50">
               <TableCell colSpan={2}>TOTAL GERAL</TableCell>
-              <TableCell className="text-right">{formatBRL(totalAssetsBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.costBrl)}</TableCell>
               <TableCell className="text-right">-</TableCell>
-              <TableCell className="text-right">{formatBRL(sumOf(data.assets, (a) => a.prevYearTotalCostBrl))}</TableCell>
-              <TableCell className="text-right">{formatBRL(sumOf(data.assets, (a) => a.variationBrl))}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.prevYearCostBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.costBrl - totals.prevYearCostBrl)}</TableCell>
             </TableRow>
           )}
         </ReportTable>
@@ -89,7 +93,6 @@ export default async function ReportsPage(props: {
             { label: "Valor de Venda (BRL)", numeric: true },
             { label: "Custo (BRL)", numeric: true },
             { label: "Ganho/Prejuízo (BRL)", numeric: true },
-            { label: "Imposto (15%) (BRL)", numeric: true },
           ]}
           emptyMessage="Nenhuma venda registrada no ano-base."
         >
@@ -100,12 +103,17 @@ export default async function ReportsPage(props: {
               <TableCell className="text-right">{gain.quantity.toFixed(4)}</TableCell>
               <TableCell className="text-right">{formatBRL(gain.saleValueBrl)}</TableCell>
               <TableCell className="text-right">{formatBRL(gain.costBrl)}</TableCell>
-              <TableCell className={`text-right ${gain.gainLossBrl >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+              <TableCell className={`text-right ${gainColor(gain.gainLossBrl)}`}>
                 {formatBRL(gain.gainLossBrl)}
               </TableCell>
-              <TableCell className="text-right">{formatBRL(gain.tax15Brl)}</TableCell>
             </TableRow>
           ))}
+          {data.capitalGains.length > 0 && (
+            <TableRow className="font-bold bg-muted/50">
+              <TableCell colSpan={5}>RESULTADO LÍQUIDO DO ANO</TableCell>
+              <TableCell className={`text-right ${gainColor(totals.salesNetGainBrl)}`}>{formatBRL(totals.salesNetGainBrl)}</TableCell>
+            </TableRow>
+          )}
         </ReportTable>
 
         {/* DIVIDENDOS RECEBIDOS NO ANO */}
@@ -113,24 +121,42 @@ export default async function ReportsPage(props: {
           title="Dividendos Recebidos no Ano"
           columns={[
             { label: "Ativo" },
-            { label: "Valor Bruto (USD)", numeric: true },
+            { label: "Valor Bruto (moeda original)", numeric: true },
             { label: "Valor Bruto (BRL)", numeric: true },
-            { label: "Imposto Retido no Exterior (USD)", numeric: true },
+            { label: "Imposto Retido no Exterior (moeda original)", numeric: true },
             { label: "Imposto Retido no Exterior (BRL)", numeric: true },
             { label: "Valor Líquido (BRL)", numeric: true },
+            { label: "Imposto no Brasil (15%) (BRL)", numeric: true },
+            { label: "Crédito do Exterior (BRL)", numeric: true },
+            { label: "Imposto a Pagar (BRL)", numeric: true },
           ]}
           emptyMessage="Nenhum dividendo recebido no ano-base."
         >
           {data.dividends.map((div, i) => (
             <TableRow key={i}>
               <TableCell className="font-medium">{div.symbol}</TableCell>
-              <TableCell className="text-right">{formatUSD(div.grossUsd)}</TableCell>
+              <TableCell className="text-right">{formatCurrency(div.gross, div.currency)}</TableCell>
               <TableCell className="text-right">{formatBRL(div.grossBrl)}</TableCell>
-              <TableCell className="text-right text-rose-600">{formatUSD(div.taxWithheldUsd)}</TableCell>
+              <TableCell className="text-right text-rose-600">{formatCurrency(div.taxWithheld, div.currency)}</TableCell>
               <TableCell className="text-right text-rose-600">{formatBRL(div.taxWithheldBrl)}</TableCell>
               <TableCell className="text-right font-medium text-emerald-600">{formatBRL(div.grossBrl - div.taxWithheldBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(div.taxBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(div.foreignTaxCreditBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(div.taxOwedBrl)}</TableCell>
             </TableRow>
           ))}
+          {data.dividends.length > 0 && (
+            <TableRow className="font-bold bg-muted/50">
+              <TableCell colSpan={2}>TOTAL</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.dividendsGrossBrl)}</TableCell>
+              <TableCell />
+              <TableCell className="text-right">{formatBRL(totals.taxWithheldBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.dividendsGrossBrl - totals.taxWithheldBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.dividendsTaxBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.foreignTaxCreditBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.dividendsTaxOwedBrl)}</TableCell>
+            </TableRow>
+          )}
         </ReportTable>
 
         {/* RESUMO FINAL */}
@@ -138,16 +164,20 @@ export default async function ReportsPage(props: {
           <Card className="bg-muted">
             <CardContent className="p-6">
               <p className="text-sm opacity-80">Patrimônio (Bens e Direitos)</p>
-              <p className="text-3xl font-bold mt-2">{formatBRL(totalAssetsBrl)}</p>
+              <p className="text-3xl font-bold mt-2">{formatBRL(totals.costBrl)}</p>
               <p className="text-xs opacity-60 mt-1">Valor a declarar em 31/12/{baseYear}</p>
             </CardContent>
           </Card>
 
           <Card className="bg-muted">
             <CardContent className="p-6">
-              <p className="text-sm text-muted-foreground">Impostos no Ano</p>
-              <p className="text-3xl font-bold mt-2">{formatBRL(totalTaxesBrl)}</p>
-              <p className="text-xs text-muted-foreground mt-1">Baseado em operações de venda</p>
+              <p className="text-sm text-muted-foreground">Imposto Estimado no Ano</p>
+              <p className="text-3xl font-bold mt-2">{formatBRL(totals.taxOwedBrl)}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {totals.taxOwedBrl === null
+                  ? `Não calculado: a Lei 14.754/2023 vale a partir de ${FIRST_ANNUAL_TAX_YEAR}`
+                  : `Vendas: ${formatBRL(totals.salesTaxBrl)} · Dividendos: ${formatBRL(totals.dividendsTaxOwedBrl)}. Não desconta prejuízos de anos anteriores.`}
+              </p>
             </CardContent>
           </Card>
         </div>
@@ -157,11 +187,13 @@ export default async function ReportsPage(props: {
   );
 }
 
-const formatBRL = (value: number) => formatCurrency(value, "BRL");
-const formatUSD = (value: number) => formatCurrency(value, "USD");
+/** An unknown value is shown as a dash, never as zero. */
+const formatBRL = (value: number | null) =>
+  value === null ? "–" : formatCurrency(value, "BRL");
 
-function sumOf<T>(items: T[], pick: (item: T) => number): number {
-  return items.reduce((sum, item) => sum + pick(item), 0);
+function gainColor(value: number | null): string {
+  if (value === null) return "";
+  return value >= 0 ? "text-emerald-600" : "text-rose-600";
 }
 
 /** Null unless `value` is a year from 1900 to the current one. */
@@ -222,22 +254,53 @@ function ReportTable({
 
 function MissingRatesWarning({ missingRates }: { missingRates: MissingRate[] }) {
   if (missingRates.length === 0) return null;
-  const symbols = [...new Set(missingRates.map(({ symbol }) => symbol))].sort();
+  return (
+    <ReportWarning
+      title={`Relatório incompleto: falta a cotação PTAX de ${missingRates.length} ${
+        missingRates.length === 1 ? "operação" : "operações"
+      }`}
+    >
+      Estes ativos foram omitidos das tabelas e dos totais:{" "}
+      <strong>{symbolList(missingRates)}</strong>. Execute &quot;Sync All&quot;
+      em Settings para buscar as cotações e abra o relatório novamente.
+    </ReportWarning>
+  );
+}
 
+function UncoveredSalesWarning({
+  uncoveredSales,
+}: {
+  uncoveredSales: UncoveredSale[];
+}) {
+  if (uncoveredSales.length === 0) return null;
+  return (
+    <ReportWarning title="Relatório incompleto: vendas acima da quantidade registrada">
+      Falta registrar alguma compra ou desdobramento de{" "}
+      <strong>{symbolList(uncoveredSales)}</strong>. O custo e o ganho dessas
+      vendas são desconhecidos e ficaram fora dos totais. O saldo desses ativos
+      também pode estar errado.
+    </ReportWarning>
+  );
+}
+
+function ReportWarning({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <div
       role="alert"
       className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm"
     >
-      <p className="font-medium text-destructive">
-        Relatório incompleto: falta a cotação PTAX de {missingRates.length}{" "}
-        {missingRates.length === 1 ? "operação" : "operações"}
-      </p>
-      <p className="mt-1">
-        Estes ativos foram omitidos das tabelas e dos totais:{" "}
-        <strong>{symbols.join(", ")}</strong>. Execute &quot;Sync All&quot; em
-        Settings para buscar as cotações e abra o relatório novamente.
-      </p>
+      <p className="font-medium text-destructive">{title}</p>
+      <p className="mt-1">{children}</p>
     </div>
   );
+}
+
+function symbolList(items: { symbol: string }[]): string {
+  return [...new Set(items.map(({ symbol }) => symbol))].sort().join(", ");
 }

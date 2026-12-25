@@ -95,35 +95,35 @@ describe("getTaxReport (integration — real DB)", () => {
     it("SGOV dividends — correct gross USD and BRL", async () => {
       const data = await getTaxReport(getCurrentUserId(), 2025);
       const div = data.dividends.find((d) => d.symbol === "SGOV")!;
-      expect(div.grossUsd).toBeCloseTo(23.39, 2);
+      expect(div.gross).toBeCloseTo(23.39, 2);
       expect(div.grossBrl).toBeCloseTo(126.57, 2);
     });
 
     it("VOO dividends — correct gross USD and BRL", async () => {
       const data = await getTaxReport(getCurrentUserId(), 2025);
       const div = data.dividends.find((d) => d.symbol === "VOO")!;
-      expect(div.grossUsd).toBeCloseTo(44.87, 2);
+      expect(div.gross).toBeCloseTo(44.87, 2);
       expect(div.grossBrl).toBeCloseTo(246.25, 2);
     });
 
     it("VT dividends — correct gross USD and BRL", async () => {
       const data = await getTaxReport(getCurrentUserId(), 2025);
       const div = data.dividends.find((d) => d.symbol === "VT")!;
-      expect(div.grossUsd).toBeCloseTo(182.13, 2);
+      expect(div.gross).toBeCloseTo(182.13, 2);
       expect(div.grossBrl).toBeCloseTo(1000.34, 2);
     });
 
     it("VTI dividends — correct gross USD and BRL", async () => {
       const data = await getTaxReport(getCurrentUserId(), 2025);
       const div = data.dividends.find((d) => d.symbol === "VTI")!;
-      expect(div.grossUsd).toBeCloseTo(126.18, 2);
+      expect(div.gross).toBeCloseTo(126.18, 2);
       expect(div.grossBrl).toBeCloseTo(696.64, 2);
     });
 
     it("VXUS dividends — correct gross USD and BRL", async () => {
       const data = await getTaxReport(getCurrentUserId(), 2025);
       const div = data.dividends.find((d) => d.symbol === "VXUS")!;
-      expect(div.grossUsd).toBeCloseTo(123.96, 2);
+      expect(div.gross).toBeCloseTo(123.96, 2);
       expect(div.grossBrl).toBeCloseTo(681.76, 2);
     });
   });

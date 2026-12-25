@@ -53,7 +53,6 @@ describe("buildTaxReport", () => {
       costBrl: 5100,
       saleValueBrl: 7800,
       gainLossBrl: 2700,
-      tax15Brl: 2700 * 0.15,
     });
     expect(assets[0]).toMatchObject({
       totalCostBrl: 5100,
@@ -63,7 +62,7 @@ describe("buildTaxReport", () => {
   });
 
   it("subtracts the sale fee from the proceeds and never taxes a loss", () => {
-    const { capitalGains, ptaxHistory } = report(
+    const { capitalGains, ptaxHistory, totals } = report(
       entry({ type: "BUY" }),
       entry({ type: "SELL", unitPrice: 90, fee: 10 }),
     );
@@ -71,9 +70,9 @@ describe("buildTaxReport", () => {
     expect(capitalGains[0]).toMatchObject({
       saleValueBrl: 4450,
       gainLossBrl: -550,
-      tax15Brl: 0,
     });
-    expect(ptaxHistory.map(({ type, usdValue }) => [type, usdValue])).toEqual([
+    expect(totals).toMatchObject({ salesNetGainBrl: -550, salesTaxBrl: 0 });
+    expect(ptaxHistory.map(({ type, amount }) => [type, amount])).toEqual([
       ["BUY", 1000],
       ["SELL", 890],
     ]);
@@ -91,10 +90,14 @@ describe("buildTaxReport", () => {
     expect(dividends).toEqual([
       {
         symbol: "MSFT",
-        grossUsd: 40,
+        currency: "USD",
+        gross: 40,
         grossBrl: 200,
-        taxWithheldUsd: 12,
+        taxWithheld: 12,
         taxWithheldBrl: 60,
+        taxBrl: 30,
+        foreignTaxCreditBrl: 30,
+        taxOwedBrl: 0,
       },
     ]);
     expect(assets).toEqual([]);
@@ -167,5 +170,154 @@ describe("buildTaxReport", () => {
 
     expect(missingRates).toEqual([]);
     expect(assets[0]).toMatchObject({ quantity: 6, totalCostBrl: 3000 });
+  });
+
+  it("offsets losses against gains before taxing the year's sales", () => {
+    const { totals } = report(
+      entry({ type: "BUY", date: new Date("2025-01-10") }),
+      entry({ type: "BUY", symbol: "VOO", date: new Date("2025-01-10") }),
+      entry({ type: "SELL", unitPrice: 120 }),
+      entry({ type: "SELL", symbol: "VOO", unitPrice: 92 }),
+    );
+
+    // R$1,000 gained and R$400 lost
+    expect(totals.salesNetGainBrl).toBeCloseTo(600);
+    expect(totals.salesTaxBrl).toBeCloseTo(90);
+    expect(totals.taxOwedBrl).toBeCloseTo(90);
+  });
+
+  it("charges the 15% on dividends that foreign withholding does not cover", () => {
+    const { dividends, totals } = report(
+      entry({ type: "DIVIDEND", unitPrice: 2, nraTax: null }),
+      entry({ type: "DIVIDEND", unitPrice: 2, nraTax: 0.1, symbol: "VOO" }),
+    );
+
+    expect(dividends[0]).toMatchObject({ taxBrl: 15, taxOwedBrl: 15 });
+    expect(dividends[1].taxOwedBrl).toBeCloseTo(5);
+    expect(totals).toMatchObject({
+      dividendsGrossBrl: 200,
+      taxWithheldBrl: 10,
+      dividendsTaxBrl: 30,
+      foreignTaxCreditBrl: 10,
+    });
+    expect(totals.taxOwedBrl).toBeCloseTo(20);
+  });
+
+  it("caps the foreign tax credit per dividend, so an excess covers nothing else", () => {
+    const { dividends } = report(
+      entry({ type: "DIVIDEND", unitPrice: 2, nraTax: 0.3 }),
+      entry({ type: "DIVIDEND", unitPrice: 2, nraTax: null }),
+    );
+
+    expect(dividends[0]).toMatchObject({
+      taxWithheldBrl: 30,
+      foreignTaxCreditBrl: 15,
+      taxOwedBrl: 15,
+    });
+  });
+
+  it("keeps dividends of one symbol in different currencies apart", () => {
+    const { dividends } = report(
+      entry({ type: "DIVIDEND", unitPrice: 2 }),
+      entry({
+        type: "DIVIDEND",
+        unitPrice: 2,
+        account: { currency: "EUR" },
+        rate: { buy: 6, sell: 6 },
+      }),
+    );
+
+    expect(
+      dividends.map(({ currency, gross, grossBrl }) => [
+        currency,
+        gross,
+        grossBrl,
+      ]),
+    ).toEqual([
+      ["EUR", 20, 120],
+      ["USD", 20, 100],
+    ]);
+  });
+
+  it("does not invent a cost for shares sold without a recorded purchase", () => {
+    const date = new Date("2025-02-10");
+    const { capitalGains, totals, uncoveredSales } = report(
+      entry({ type: "BUY", quantity: 5, date: new Date("2025-01-10") }),
+      entry({ type: "SELL", quantity: 8, date }),
+      entry({ type: "BUY", symbol: "VOO", date: new Date("2025-01-10") }),
+      entry({ type: "SELL", symbol: "VOO", unitPrice: 120 }),
+    );
+
+    expect(uncoveredSales).toEqual([
+      { symbol: "MSFT", date, quantity: 8, heldQuantity: 5 },
+    ]);
+    expect(capitalGains[0]).toMatchObject({
+      saleValueBrl: 4000,
+      costBrl: null,
+      gainLossBrl: null,
+    });
+    expect(totals.salesNetGainBrl).toBeCloseTo(1000);
+  });
+
+  it("reports an uncovered sale of an earlier year, which affects balances", () => {
+    const { uncoveredSales, capitalGains } = report(
+      entry({ type: "SELL", date: new Date("2024-02-10") }),
+    );
+
+    expect(uncoveredSales).toHaveLength(1);
+    expect(capitalGains).toEqual([]);
+  });
+
+  it("does not calculate tax for years before Lei 14.754/2023", () => {
+    const old = { date: new Date("2023-05-10") };
+    const { dividends, totals } = buildTaxReport(
+      2023,
+      [
+        entry({ type: "BUY", ...old }),
+        entry({ type: "SELL", unitPrice: 120, ...old }),
+        entry({ type: "DIVIDEND", nraTax: 0.3, ...old }),
+      ],
+      (tx) => tx.rate,
+    );
+
+    expect(dividends[0]).toMatchObject({
+      taxBrl: null,
+      foreignTaxCreditBrl: null,
+      taxOwedBrl: null,
+    });
+    expect(totals).toMatchObject({
+      salesNetGainBrl: 1000,
+      salesTaxBrl: null,
+      dividendsTaxBrl: null,
+      foreignTaxCreditBrl: null,
+      dividendsTaxOwedBrl: null,
+      taxOwedBrl: null,
+    });
+  });
+
+  it("adds up the cost of the assets for both years", () => {
+    const { totals } = report(
+      entry({ type: "BUY", date: new Date("2024-12-31") }),
+      entry({ type: "BUY", symbol: "VOO", date: new Date("2025-01-01") }),
+    );
+
+    expect(totals).toMatchObject({ costBrl: 10000, prevYearCostBrl: 5000 });
+  });
+
+  it("uses one average cost for a symbol held in several accounts", () => {
+    const { capitalGains, assets } = report(
+      entry({ type: "BUY", date: new Date("2025-01-10") }),
+      entry({
+        type: "BUY",
+        unitPrice: 200,
+        date: new Date("2025-01-11"),
+        account: { currency: "EUR" },
+      }),
+      entry({ type: "SELL", quantity: 4, unitPrice: 200 }),
+    );
+
+    expect(capitalGains[0]).toMatchObject({ costBrl: 3000, gainLossBrl: 1000 });
+    expect(assets).toHaveLength(1);
+    expect(assets[0]).toMatchObject({ quantity: 16, totalCostBrl: 12000 });
   });
 });
