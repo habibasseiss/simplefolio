@@ -23,15 +23,9 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { getCurrentUserId } from "@/data/user"
-import { buildXirrCashFlows } from "@/domain/portfolio/cashflows"
-import { computeChart } from "@/domain/portfolio/chart"
-import {
-  dividendsByYear,
-  summarizeDividends,
-} from "@/domain/portfolio/dividend-income"
-import { sumHoldings } from "@/domain/portfolio/holdings"
+import { dividendsByYear } from "@/domain/portfolio/dividend-income"
 import { buildMonthlyInvestmentData } from "@/domain/portfolio/monthly-investments"
-import { xirr } from "@/domain/portfolio/xirr"
+import { summarizePortfolio } from "@/domain/portfolio/summary"
 import { resolveDisplayCurrency } from "@/lib/display-currencies"
 import { loadPortfolio } from "@/services/portfolio"
 
@@ -84,16 +78,14 @@ function DashboardContent({
 }) {
   const { currency, holdings, transactions, rateOf } = portfolio
 
-  const { value: totalValue, cost: totalCost } = sumHoldings(holdings)
-  // A purchase without a current value would look like a total loss.
-  const unpriced = new Set(
-    holdings.filter((h) => h.value === null).map((h) => h.symbol),
-  )
-  const returnTransactions = transactions.filter(
-    (tx) => !unpriced.has(tx.symbol),
-  )
-  const dividends = summarizeDividends(transactions, rateOf)
-  const chart = computeChart(transactions, portfolio.prices, rateOf)
+  const {
+    value: totalValue,
+    cost: totalCost,
+    dividends,
+    annualizedReturn,
+    chart,
+    twr,
+  } = summarizePortfolio(portfolio)
 
   const allocation = holdings.map(({ symbol, instrumentType, name, value }) => ({
     symbol,
@@ -145,10 +137,8 @@ function DashboardContent({
             investment={totalCost}
             grossPerformance={totalValue - totalCost + dividends.net}
             netWorth={totalValue}
-            annualizedReturn={xirr(
-              buildXirrCashFlows(returnTransactions, rateOf, totalValue),
-            )}
-            twr={chart.at(-1)?.twr ?? null}
+            annualizedReturn={annualizedReturn}
+            twr={twr}
             totalDividends={dividends.net}
             currency={currency}
           />
