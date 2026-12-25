@@ -6,12 +6,28 @@ import { toIsoDate } from "@/domain/dates";
 import type { InstrumentType } from "@/domain/instrument";
 import { dividendsByYear } from "@/domain/portfolio/dividend-income";
 import { summarizePortfolio } from "@/domain/portfolio/summary";
+import {
+  type AssetSummary,
+  type CapitalGainEvent,
+  type DividendSummary,
+  FIRST_ANNUAL_TAX_YEAR,
+  type MissingRate,
+  type PtaxEvent,
+  type TaxReport,
+  type TaxTotals,
+  type UncoveredSale,
+} from "@/domain/tax/tax-report";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils";
-import type { PortfolioQuery, TransactionsQuery } from "@/lib/agent-query";
+import type {
+  PortfolioQuery,
+  TaxReportQuery,
+  TransactionsQuery,
+} from "@/lib/agent-query";
 import { resolveDisplayCurrency } from "@/lib/display-currencies";
 import { isWithinRange, matchesType } from "@/lib/search-params";
 import { loadPortfolio } from "./portfolio";
+import { getTaxReport } from "./tax-report";
 
 export interface AgentPortfolio {
   asOf: string;
@@ -64,6 +80,26 @@ export interface AgentTransaction {
   purchaseRate: number | null;
   isDrip: boolean;
   notes: string | null;
+}
+
+/** The same event with its date as YYYY-MM-DD. */
+type Dated<T> = Omit<T, "date"> & { date: string };
+
+export interface AgentTaxReport {
+  asOf: string;
+  baseYear: number;
+  /** Of every field ending in `Brl`. */
+  currency: "BRL";
+  /** False if data is missing or the year is not over; `warnings` says why. */
+  isComplete: boolean;
+  warnings: string[];
+  totals: TaxTotals;
+  assets: AssetSummary[];
+  sales: Dated<CapitalGainEvent>[];
+  dividends: DividendSummary[];
+  conversions: Dated<PtaxEvent>[];
+  missingRates: Dated<MissingRate>[];
+  uncoveredSales: Dated<UncoveredSale>[];
 }
 
 /** Null when the requested account does not exist. */
@@ -145,6 +181,71 @@ export async function getAgentTransactions(
       )
       .map(toAgentTransaction),
   };
+}
+
+/** The figures of the Reports page. Covers the last full year by default. */
+export async function getAgentTaxReport(
+  userId: string,
+  { year }: TaxReportQuery,
+  asOf: Date = new Date(),
+): Promise<AgentTaxReport> {
+  const currentYear = asOf.getUTCFullYear();
+  const baseYear = year ?? currentYear - 1;
+  const isYearOver = baseYear < currentYear;
+  const report = await getTaxReport(userId, baseYear);
+
+  return {
+    asOf: toIsoDate(asOf),
+    baseYear,
+    currency: "BRL",
+    isComplete:
+      isYearOver &&
+      report.missingRates.length === 0 &&
+      report.uncoveredSales.length === 0,
+    warnings: taxWarnings(report, baseYear, isYearOver),
+    totals: report.totals,
+    assets: report.assets,
+    sales: report.capitalGains.map(withIsoDate),
+    dividends: report.dividends,
+    conversions: report.ptaxHistory.map(withIsoDate),
+    missingRates: report.missingRates.map(withIsoDate),
+    uncoveredSales: report.uncoveredSales.map(withIsoDate),
+  };
+}
+
+function taxWarnings(
+  { missingRates, uncoveredSales }: TaxReport,
+  baseYear: number,
+  isYearOver: boolean,
+): string[] {
+  const warnings: string[] = [];
+  if (missingRates.length > 0) {
+    warnings.push(
+      `PTAX rates are missing, so these symbols are left out of every table and total: ${symbolsOf(missingRates)}. Run "Sync All" in Settings.`,
+    );
+  }
+  if (uncoveredSales.length > 0) {
+    warnings.push(
+      `Sales of more shares than recorded, so a purchase or stock split is missing: ${symbolsOf(uncoveredSales)}. Their cost and gain are unknown and left out of the totals, and the symbols' balances may be wrong.`,
+    );
+  }
+  if (!isYearOver) {
+    warnings.push(`${baseYear} is not over, so every figure can still change.`);
+  }
+  if (baseYear < FIRST_ANNUAL_TAX_YEAR) {
+    warnings.push(
+      `Tax is not calculated for ${baseYear}: Lei 14.754/2023 applies from ${FIRST_ANNUAL_TAX_YEAR}, and earlier years had other rules.`,
+    );
+  }
+  return warnings;
+}
+
+function symbolsOf(items: readonly { symbol: string }[]): string {
+  return [...new Set(items.map(({ symbol }) => symbol))].sort().join(", ");
+}
+
+function withIsoDate<T extends { date: Date }>(item: T): Dated<T> {
+  return { ...item, date: toIsoDate(item.date) };
 }
 
 function toAgentTransaction(tx: TransactionRow): AgentTransaction {

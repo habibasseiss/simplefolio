@@ -1,13 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findAccountById, findAccounts } from "@/data/accounts";
+import { FxRateTable, loadPtaxRates } from "@/data/fx-rates";
 import { findPrices } from "@/data/prices";
 import { findSymbolNames } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
-import { getAgentPortfolio, getAgentTransactions } from "../agent";
+import {
+  getAgentPortfolio,
+  getAgentTaxReport,
+  getAgentTransactions,
+} from "../agent";
 
 vi.mock("next/cache", () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock("@/integrations/yahoo");
 vi.mock("@/data/accounts");
+vi.mock("@/data/fx-rates", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/fx-rates")>()),
+  loadPtaxRates: vi.fn(),
+}));
+vi.mock("@/data/prisma", () => ({ prisma: {} }));
 vi.mock("@/data/prices");
 vi.mock("@/data/symbols");
 vi.mock("@/data/transactions");
@@ -224,6 +234,119 @@ describe("getAgentPortfolio", () => {
       holdings: [],
       dividendsByYear: [],
       totals: { annualizedReturnPct: null, timeWeightedReturnPct: null },
+    });
+  });
+});
+
+describe("getAgentTaxReport", () => {
+  const asOf = new Date("2026-03-01");
+  const fxSnapshots = { "USD/BRL": { source: "PTAX", buy: 5, sell: 5.1 } };
+
+  beforeEach(() => {
+    vi.mocked(loadPtaxRates).mockResolvedValue(new FxRateTable([]));
+  });
+
+  it("reports the last full year by default, with the page's figures", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([
+      row({ date: new Date("2025-02-01"), quantity: 10, fxSnapshots }),
+      row({
+        type: "SELL",
+        date: new Date("2025-03-01"),
+        quantity: 5,
+        unitPrice: 200,
+        fxSnapshots,
+      }),
+      row({
+        type: "DIVIDEND",
+        date: new Date("2025-04-01"),
+        quantity: 5,
+        unitPrice: 4,
+        nraTax: 0.3,
+        fxSnapshots,
+      }),
+    ]);
+
+    const report = await getAgentTaxReport("default", {}, asOf);
+
+    expect(report).toMatchObject({
+      asOf: "2026-03-01",
+      baseYear: 2025,
+      currency: "BRL",
+      isComplete: true,
+      warnings: [],
+      totals: { salesNetGainBrl: 2450, taxOwedBrl: 367.5 },
+      assets: [{ symbol: "VT", quantity: 5, totalCostBrl: 2550 }],
+      sales: [{ date: "2025-03-01", symbol: "VT", gainLossBrl: 2450 }],
+      dividends: [{ symbol: "VT", currency: "USD", gross: 20, taxOwedBrl: 0 }],
+      missingRates: [],
+      uncoveredSales: [],
+    });
+    expect(report.conversions).toHaveLength(3);
+    expect(report.conversions[0]).toEqual({
+      date: "2025-02-01",
+      type: "BUY",
+      symbol: "VT",
+      currency: "USD",
+      amount: 1000,
+      ptaxRate: 5.1,
+      brlValue: 5100,
+    });
+  });
+
+  it("says that a report with missing rates is incomplete", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([
+      row({ date: new Date("2025-02-01") }),
+    ]);
+
+    const report = await getAgentTaxReport("default", { year: 2025 }, asOf);
+
+    expect(report).toMatchObject({
+      isComplete: false,
+      warnings: [expect.stringMatching(/PTAX.*VT/)],
+      missingRates: [
+        { symbol: "VT", date: "2025-02-01", type: "BUY", currency: "USD" },
+      ],
+      assets: [],
+    });
+  });
+
+  it("says that a sale without a recorded purchase makes it incomplete", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([
+      row({ type: "SELL", date: new Date("2025-02-01"), fxSnapshots }),
+    ]);
+
+    const report = await getAgentTaxReport("default", { year: 2025 }, asOf);
+
+    expect(report).toMatchObject({
+      isComplete: false,
+      warnings: [expect.stringMatching(/purchase.*VT/)],
+      uncoveredSales: [
+        { symbol: "VT", date: "2025-02-01", quantity: 1, heldQuantity: 0 },
+      ],
+      sales: [{ costBrl: null, gainLossBrl: null }],
+    });
+  });
+
+  it("warns that the current year is not over", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([]);
+
+    expect(
+      await getAgentTaxReport("default", { year: 2026 }, asOf),
+    ).toMatchObject({
+      isComplete: false,
+      warnings: [expect.stringContaining("2026 is not over")],
+    });
+  });
+
+  it("explains why years before 2024 have no tax", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([]);
+
+    expect(
+      await getAgentTaxReport("default", { year: 2023 }, asOf),
+    ).toMatchObject({
+      isComplete: true,
+      warnings: [expect.stringContaining("14.754/2023")],
+      totals: { taxOwedBrl: null },
     });
   });
 });

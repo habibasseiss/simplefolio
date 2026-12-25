@@ -130,10 +130,11 @@ docker compose down -v
 
 ## Use with an AI agent
 
-A coding agent can answer questions about your portfolio through two read-only JSON endpoints:
+A coding agent can answer questions about your portfolio through three read-only JSON endpoints:
 
 - `GET /api/agent/portfolio`: totals, returns, accounts, holdings and dividends per year
 - `GET /api/agent/transactions`: transactions, filtered by symbol, account, type and date
+- `GET /api/agent/tax-report`: yearly Brazilian income tax report in BRL, with the same figures as the Reports page
 
 The skill in [`skills/simplefolio`](skills/simplefolio/SKILL.md) teaches an agent to use them. To install it for Claude Code, run this from the repository root:
 

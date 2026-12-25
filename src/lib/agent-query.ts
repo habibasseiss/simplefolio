@@ -46,8 +46,22 @@ export const transactionsQuerySchema = z
     message: "Must not be after `to`",
   });
 
+/** One calendar year. The report covers every account, so it has no filter. */
+export const taxReportQuerySchema = z.strictObject({
+  year: z
+    .string()
+    .regex(/^\d{4}$/, "Must be a year (YYYY)")
+    .transform(Number)
+    .refine(
+      (year) => year >= 1900 && year <= new Date().getUTCFullYear(),
+      "Must be from 1900 to the current year",
+    )
+    .optional(),
+});
+
 export type PortfolioQuery = z.infer<typeof portfolioQuerySchema>;
 export type TransactionsQuery = z.infer<typeof transactionsQuerySchema>;
+export type TaxReportQuery = z.infer<typeof taxReportQuerySchema>;
 
 export type ParsedQuery<T> = { data: T } | { error: string };
 

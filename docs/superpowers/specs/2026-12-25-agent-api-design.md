@@ -1,6 +1,7 @@
 # Agent API
 
-**Status:** approved 2026-12-25.
+**Status:** approved 2026-12-25. Extended the same day with the tax report, at
+the owner's request.
 
 ## Intent
 
@@ -8,8 +9,8 @@ Let a coding agent that can reach the app understand the portfolio and its
 transactions, so it can answer the owner's questions and give guidance without
 querying the database. Its figures must match the dashboard.
 
-- **Goals:** two read-only JSON endpoints and one short skill.
-- **Non-goals:** writing data, chat apps or MCP, tax report, price history.
+- **Goals:** three read-only JSON endpoints and one short skill.
+- **Non-goals:** writing data, chat apps or MCP, price history.
 - **Failure would be:** a second version of the calculations, or a missing
   value or ignored filter that the agent mistakes for a fact.
 
@@ -49,9 +50,22 @@ Each transaction has `date`, `type`, `symbol`, `instrumentType`, `account`
 `withholdingTaxPct`, `purchaseRate`, `isDrip` and `notes`. Amounts stay in the
 account's currency.
 
+## `GET /api/agent/tax-report`
+
+Filter: `year` (default: the last full year). There is no account filter,
+because average cost spans every account outside BRL.
+
+- `asOf`, `baseYear`, `currency` (always `BRL`), `isComplete` and `warnings`
+- `totals`: the yearly totals, shared with the Reports page
+- `assets`, `sales`, `dividends` and `conversions` (the PTAX rate behind each
+  figure)
+- `missingRates` and `uncoveredSales`: what is left out of the totals
+
+Amounts in reais end in `Brl`. Tax is `null` for years before 2024.
+
 ## Rules
 
-- Both endpoints use the existing services and calculations. The dashboard's
+- All endpoints use the existing services and calculations. The dashboard's
   totals move into one shared function in `domain/portfolio/`, used by the page
   and the endpoint. The dashboard's output does not change.
 - Unknown values are `null`. Unpriced holdings stay listed, but are left out of
@@ -87,7 +101,7 @@ folder, so it works outside this repository.
 
 - The shared totals function, directly and without mocks, including an unpriced
   holding and an empty portfolio.
-- Both endpoints: response shape, filters, warnings, `null` values and 400s.
+- Every endpoint: response shape, filters, warnings, `null` values and 400s.
 
 ## Left to the builder
 

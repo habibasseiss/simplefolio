@@ -1,6 +1,6 @@
 ---
 name: simplefolio
-description: Use when the user asks about their own investment portfolio, such as holdings, allocation, trades, dividends, cost basis or returns, and the data is in Simplefolio.
+description: Use when the user asks about their own investment portfolio, such as holdings, allocation, trades, dividends, cost basis, returns or Brazilian income tax (IRPF) on foreign investments, and the data is in Simplefolio.
 ---
 
 # Simplefolio
@@ -29,13 +29,22 @@ curl -sS -G "$BASE/api/agent/transactions" \
 Always encode the symbol as shown: some contain `+`, which means a space in a
 URL.
 
+For Brazilian income tax, or gains realized on sales in foreign accounts,
+request the tax report of one calendar year:
+
+```bash
+BASE="${SIMPLEFOLIO_URL:-http://localhost:3005}"
+curl -sS "$BASE/api/agent/tax-report?year=2025"
+```
+
 | Endpoint | Filter | Value |
 | --- | --- | --- |
 | `portfolio` | `currency` | A display currency configured in the app |
-| both | `account` | An account `id` from the overview |
+| `portfolio`, `transactions` | `account` | An account `id` from the overview |
 | `transactions` | `symbol` | A symbol from the overview, or one fully sold |
 | `transactions` | `type` | `BUY`, `SELL`, `DIVIDEND`, separated by commas |
 | `transactions` | `from`, `to` | Inclusive dates, `YYYY-MM-DD` |
+| `tax-report` | `year` | `YYYY`, up to the current year. Default: the last full year |
 
 Filters are optional and combine. Transactions come newest first.
 
@@ -51,9 +60,9 @@ Filters are optional and combine. Transactions come newest first.
   profit and returns leave out currency gains and losses. Say so.
 - `cost` is the average cost of the shares still held.
 - `unrealizedProfit` is `value` minus `cost`. It leaves out dividends and the
-  gains or losses from past sales, so never present it as the total gain. These
-  endpoints do not report realized gains; the app's Reports page lists them for
-  Brazilian taxes.
+  gains or losses from past sales, so never present it as the total gain. For
+  realized gains, use `sales` in the tax report, which covers only accounts
+  outside BRL.
 - `annualizedReturnPct` is the money-weighted return per year (XIRR).
   `timeWeightedReturnPct` is cumulative since the first purchase, without the
   effect of when money was added. Both include dividends and past sales.
@@ -70,6 +79,53 @@ Filters are optional and combine. Transactions come newest first.
 - `isDrip` marks a purchase made by reinvesting a dividend.
 - `purchaseRate` is a bond's contracted yearly rate: `6.12` means 6.12%. For
   index-linked bonds such as IPCA+, it is the rate on top of the index.
+
+## The tax report
+
+It has the same figures as the app's Reports page: Brazilian income tax on
+investments in accounts whose currency is not BRL. BRL accounts are left out.
+
+**Check `isComplete` first.** If it is `false`, tell the user the report is
+incomplete and why (`warnings`) before giving any total:
+
+- Symbols in `missingRates` are left out of every list and total.
+- `uncoveredSales` are sales of more shares than were recorded. Their `costBrl`
+  and `gainLossBrl` are `null` and left out of the totals.
+- The year may not be over yet.
+
+What the figures mean:
+
+- Amounts ending in `Brl` are in reais. They use the PTAX rate of each
+  transaction's date, not today's rate, so they don't match the overview.
+- `assets` is for "Bens e Direitos": quantity and average cost on December 31
+  of `baseYear`, and the cost a year earlier. It is cost, not market value.
+- `sales` lists each sale after fees. There is no tax per sale: losses offset
+  gains first, giving `salesNetGainBrl`. `salesTaxBrl` is 15% of it, or 0 in a
+  losing year.
+- `dividends` has one entry per symbol and currency. `gross` and `taxWithheld`
+  are in that `currency`. `taxBrl` is 15% of the gross amount.
+  `foreignTaxCreditBrl` is the withheld tax that can be used, limited to the
+  15% of each dividend. `taxOwedBrl` is the rest.
+- `totals.taxOwedBrl` adds the tax on sales and dividends.
+- Tax fields are `null` before 2024, when other rules applied. Never apply 15%
+  to those years yourself.
+- `conversions` shows the PTAX rate behind each figure of the year.
+
+Limits to mention when they affect the answer:
+
+- Losses offset only gains on sales of the same year. The report does not use
+  them against dividends or carry them to later years, although Lei 14.754/2023
+  (art. 9) allows both, so the tax owed can be lower.
+- Sales and dividends use the PTAX buy rate. IN RFB 2.180/2024 (art. 57) sets
+  the sell rate, which gives slightly higher amounts.
+- Rates and years follow the recorded date. Imported dividends are recorded on
+  the ex-date, which comes before the payment, sometimes in the previous year.
+- The credit assumes that the foreign tax is creditable in Brazil and cannot be
+  refunded abroad.
+- It covers only what is recorded: not interest on cash, for example.
+
+It is an estimate, not professional tax advice. Say so, and suggest that the
+user check the figures with an accountant before filing.
 
 ## Answering
 

@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AgentPortfolio,
+  type AgentTaxReport,
   getAgentPortfolio,
+  getAgentTaxReport,
   getAgentTransactions,
 } from "@/services/agent";
 import { GET as getPortfolio } from "../portfolio/route";
+import { GET as getTaxReport } from "../tax-report/route";
 import { GET as getTransactions } from "../transactions/route";
 
 vi.mock("@/services/agent");
@@ -77,5 +80,26 @@ describe("GET /api/agent/portfolio", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "Unknown account: nope" });
+  });
+});
+
+describe("GET /api/agent/tax-report", () => {
+  it("returns the report of the requested year", async () => {
+    const body = { baseYear: 2024 } as AgentTaxReport;
+    vi.mocked(getAgentTaxReport).mockResolvedValue(body);
+
+    const response = await getTaxReport(request("tax-report?year=2024"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(body);
+    expect(getAgentTaxReport).toHaveBeenCalledWith("default", { year: 2024 });
+  });
+
+  it("rejects an invalid year instead of choosing another", async () => {
+    const response = await getTaxReport(request("tax-report?year=last"));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: expect.any(String) });
+    expect(getAgentTaxReport).not.toHaveBeenCalled();
   });
 });

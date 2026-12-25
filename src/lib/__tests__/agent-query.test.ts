@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   parseAgentQuery,
   portfolioQuerySchema,
+  taxReportQuerySchema,
   transactionsQuerySchema,
 } from "../agent-query";
 
@@ -68,5 +69,31 @@ describe("portfolio query", () => {
     expect(parse("currency=XYZ")).toEqual({
       error: expect.stringContaining("BRL, USD"),
     });
+  });
+});
+
+describe("tax report query", () => {
+  const parse = (query: string) =>
+    parseAgentQuery(taxReportQuerySchema, new URLSearchParams(query));
+  const currentYear = new Date().getUTCFullYear();
+
+  it("accepts a year up to the current one, or none", () => {
+    expect(parse("")).toEqual({ data: {} });
+    expect(parse("year=2025")).toEqual({ data: { year: 2025 } });
+    expect(parse(`year=${currentYear}`)).toEqual({
+      data: { year: currentYear },
+    });
+  });
+
+  it.each([
+    "year=",
+    "year=25",
+    "year=2025.5",
+    "year=0999",
+    `year=${currentYear + 1}`,
+    "year=2024&year=2025",
+    "account=a",
+  ])("rejects %s", (query) => {
+    expect(parse(query)).toEqual({ error: expect.any(String) });
   });
 });
