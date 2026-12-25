@@ -28,7 +28,7 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
 
 | Folder in `src/` | Holds | May import |
 | --- | --- | --- |
-| `app/`, `components/` | Rendering only | `services`, `actions`, `data` reads, `domain`, `lib` |
+| `app/`, `components/` | Rendering and routes | `services`, `actions`, `data` reads, live lookups from `integrations` (quotes, search), `domain`, `lib` |
 | `actions/` | Thin `"use server"` wrappers: validate, call a service, revalidate | `services`, `data`, `domain`, `lib` |
 | `services/` | Use cases: portfolio, FX, sync, import, tax report | `data`, `integrations`, `domain`, `lib` |
 | `data/` | The only code that uses Prisma | `domain`, `lib` |
@@ -48,7 +48,8 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
   visible warning, never `1` or `0`. Integrations throw on failure, because an
   empty result means "nothing there".
 - **Cost basis** is average cost, computed only in
-  `domain/portfolio/position.ts`.
+  `domain/portfolio/position.ts`. Same-day trades keep the order in which they
+  were recorded, unless a sale needs that day's purchases to cover it.
 - **Currency:** a transaction is in its account's currency and a price is in
   its own. Convert with `rateOf` from a `CurrencyConverter`, and display
   `portfolio.currency`, which can differ from the currency requested.

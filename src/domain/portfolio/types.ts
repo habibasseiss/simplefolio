@@ -4,7 +4,10 @@ import type { TransactionType } from "@/domain/transaction/transaction.types";
 export interface LedgerEntry {
   symbol: string;
   type: TransactionType;
+  /** Midnight UTC */
   date: Date;
+  /** When it was recorded; orders trades made on the same day. */
+  createdAt?: Date;
   quantity: number;
   unitPrice: number;
   fee: number;

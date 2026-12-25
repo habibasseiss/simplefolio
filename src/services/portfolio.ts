@@ -88,20 +88,28 @@ export async function loadPortfolio(
     );
   }
 
+  const holdings = buildHoldings(
+    instruments.map((instrument) => ({
+      ...instrument,
+      name: names.get(instrument.symbol) ?? null,
+    })),
+    buildPositions(transactions, rateOf),
+    prices,
+    rateOf,
+  );
+  const unpriced = holdings.filter(({ value }) => value === null);
+  if (unpriced.length > 0) {
+    warnings.push(
+      `No price yet for ${unpriced.map(({ symbol }) => symbol).join(", ")}. Not included in value and profit. Run Sync All in Settings.`,
+    );
+  }
+
   return {
     currency: converter.target,
     allTransactions,
     transactions,
     prices,
-    holdings: buildHoldings(
-      instruments.map((instrument) => ({
-        ...instrument,
-        name: names.get(instrument.symbol) ?? null,
-      })),
-      buildPositions(transactions, rateOf),
-      prices,
-      rateOf,
-    ),
+    holdings,
     converter,
     rateOf,
     warnings,

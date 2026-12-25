@@ -21,7 +21,7 @@ Imports only point downwards.
 
 | Folder | Responsibility | May import |
 | --- | --- | --- |
-| `app/`, `components/` | Rendering | `services`, `actions`, `data` reads, `domain`, `lib` |
+| `app/`, `components/` | Rendering and routes | `services`, `actions`, `data` reads, live lookups from `integrations`, `domain`, `lib` |
 | `actions/` | Thin `"use server"` wrappers: parse, call a service, revalidate | `services`, `data`, `domain` |
 | `services/` | Use cases: portfolio loading, sync, import, tax report | `data`, `integrations`, `domain`, `lib` |
 | `data/` | The only code that touches Prisma | `domain`, `lib` |
@@ -37,6 +37,9 @@ Imports only point downwards.
 | Missing PTAX rate became 1 in the tax report | The affected asset is left out and named in a warning |
 | PTAX fallback could be months old | The sync stores the rate that applies on weekends and holidays (up to 7 days back); everything else uses exact dates |
 | Dividend-adjusted prices plus dividends double-counted income | Store the split-adjusted close. Old rows are flagged and replaced on the next sync; until then they stay visible |
+| Selling at a loss could push the time-weighted return to −100% for good | Deposits count at the start of a period, withdrawals at the end |
+| Holdings without a price counted as a total loss | Left out of value and profit, with a warning |
+| Same-day trades had no defined order | Recorded order, with purchases first only when a sale needs them |
 | Symbol page subtracted sale proceeds from cost | One average-cost calculator everywhere |
 | Account chart mixed currencies | Converted to the account currency |
 | Quoted CSV fields broke on import | One CSV codec for import and export |

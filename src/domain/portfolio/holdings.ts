@@ -54,6 +54,24 @@ export function buildHoldings(
   return holdings.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
 }
 
+/**
+ * Total value and cost of the holdings that have a price. Counting the cost of
+ * an unpriced holding without its value would show a loss that is not real.
+ */
+export function sumHoldings(holdings: readonly Holding[]): {
+  value: number;
+  cost: number;
+} {
+  let value = 0;
+  let cost = 0;
+  for (const holding of holdings) {
+    if (holding.value === null) continue;
+    value += holding.value;
+    cost += holding.cost;
+  }
+  return { value, cost };
+}
+
 /** Separates instruments still held from those fully sold. */
 export function splitByPosition<T extends { quantity: number }>(
   instruments: readonly T[],

@@ -12,6 +12,7 @@ describe("search params", () => {
   it("parses lists, dropping unknown entries", () => {
     expect(parseTypes(undefined)).toBeNull();
     expect(parseTypes("BUY,nope,SELL")).toEqual(["BUY", "SELL"]);
+    expect(parseTypes(["BUY", "SELL"])).toEqual(["BUY", "SELL"]);
     expect(parseCategories("bonds,x")).toEqual(["bonds"]);
   });
 

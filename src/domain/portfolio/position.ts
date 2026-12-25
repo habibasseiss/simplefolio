@@ -44,17 +44,53 @@ export function applyTrade(
   return released;
 }
 
-const SAME_DAY_ORDER = { BUY: 0, DIVIDEND: 1, SELL: 2 } as const;
+const TIE_ORDER = { BUY: 0, DIVIDEND: 1, SELL: 2 } as const;
 
-/** Oldest first. Buys precede sells on the same day so cost is always known. */
-export function sortLedger<T extends Pick<LedgerEntry, "date" | "type">>(
-  entries: readonly T[],
-): T[] {
-  return [...entries].sort(
+/**
+ * Oldest first. Trades carry no time of day, so same-day trades keep the order
+ * in which they were recorded, which affects average cost and taxable gains.
+ * The exception is a sale larger than the shares held: that day's purchases
+ * must have come first.
+ */
+export function sortLedger<T extends LedgerEntry>(entries: readonly T[]): T[] {
+  const pending = [...entries].sort(
     (a, b) =>
       a.date.getTime() - b.date.getTime() ||
-      SAME_DAY_ORDER[a.type] - SAME_DAY_ORDER[b.type],
+      (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
+      TIE_ORDER[a.type] - TIE_ORDER[b.type],
   );
+  const held = new Map<string, number>();
+
+  for (let i = 0; i < pending.length; i++) {
+    let entry = pending[i];
+    const shares = held.get(entry.symbol) ?? 0;
+    if (
+      entry.type === "SELL" &&
+      entry.quantity > shares + ZERO_POSITION_EPSILON
+    ) {
+      const buyIndex = findSameDayBuy(pending, i);
+      if (buyIndex !== -1) {
+        // The sale moves back one place and is checked again next.
+        pending.splice(i, 0, ...pending.splice(buyIndex, 1));
+        entry = pending[i];
+      }
+    }
+    if (entry.type !== "DIVIDEND") {
+      const change = entry.type === "BUY" ? entry.quantity : -entry.quantity;
+      held.set(entry.symbol, shares + change);
+    }
+  }
+  return pending;
+}
+
+/** Index of the next purchase of the same symbol on the same day, or -1. */
+function findSameDayBuy(entries: readonly LedgerEntry[], from: number): number {
+  const { symbol, date } = entries[from];
+  for (let i = from + 1; i < entries.length; i++) {
+    if (entries[i].date.getTime() !== date.getTime()) return -1;
+    if (entries[i].symbol === symbol && entries[i].type === "BUY") return i;
+  }
+  return -1;
 }
 
 /** Final position per symbol, with cost converted through `rateOf`. */

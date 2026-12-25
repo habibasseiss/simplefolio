@@ -29,6 +29,7 @@ import {
   dividendsByYear,
   summarizeDividends,
 } from "@/domain/portfolio/dividend-income"
+import { sumHoldings } from "@/domain/portfolio/holdings"
 import { buildMonthlyInvestmentData } from "@/domain/portfolio/monthly-investments"
 import { xirr } from "@/domain/portfolio/xirr"
 import { resolveDisplayCurrency } from "@/lib/display-currencies"
@@ -83,8 +84,14 @@ function DashboardContent({
 }) {
   const { currency, holdings, transactions, rateOf } = portfolio
 
-  const totalValue = holdings.reduce((sum, h) => sum + (h.value ?? 0), 0)
-  const totalCost = holdings.reduce((sum, h) => sum + h.cost, 0)
+  const { value: totalValue, cost: totalCost } = sumHoldings(holdings)
+  // A purchase without a current value would look like a total loss.
+  const unpriced = new Set(
+    holdings.filter((h) => h.value === null).map((h) => h.symbol),
+  )
+  const returnTransactions = transactions.filter(
+    (tx) => !unpriced.has(tx.symbol),
+  )
   const dividends = summarizeDividends(transactions, rateOf)
   const chart = computeChart(transactions, portfolio.prices, rateOf)
 
@@ -139,7 +146,7 @@ function DashboardContent({
             grossPerformance={totalValue - totalCost + dividends.net}
             netWorth={totalValue}
             annualizedReturn={xirr(
-              buildXirrCashFlows(transactions, rateOf, totalValue),
+              buildXirrCashFlows(returnTransactions, rateOf, totalValue),
             )}
             twr={chart.at(-1)?.twr ?? null}
             totalDividends={dividends.net}

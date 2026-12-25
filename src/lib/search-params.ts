@@ -16,23 +16,32 @@ export interface DateRange {
   to?: string;
 }
 
-/** Null when the param is absent; unknown entries are dropped. */
-function parseList<T extends string>(
-  raw: string | undefined,
-  valid: readonly T[],
-): T[] | null {
-  if (!raw) return null;
-  return raw
-    .split(",")
-    .filter((item): item is T => (valid as readonly string[]).includes(item));
+/** Next.js passes an array when a parameter is repeated in the URL. */
+export type SearchParam = string | string[] | undefined;
+
+/** Items of a comma-separated param, or undefined when it is absent. */
+export function splitParam(raw: SearchParam): string[] | undefined {
+  return raw?.length ? String(raw).split(",") : undefined;
 }
 
-export function parseTypes(raw: string | undefined): TransactionType[] | null {
+/** Null when the param is absent; unknown entries are dropped. */
+function parseList<T extends string>(
+  raw: SearchParam,
+  valid: readonly T[],
+): T[] | null {
+  const items = splitParam(raw);
+  if (!items) return null;
+  return items.filter((item): item is T =>
+    (valid as readonly string[]).includes(item),
+  );
+}
+
+export function parseTypes(raw: SearchParam): TransactionType[] | null {
   return parseList(raw, TRANSACTION_TYPES);
 }
 
 export function parseCategories(
-  raw: string | undefined,
+  raw: SearchParam,
 ): AssetCategory[] | null {
   return parseList(raw, ASSET_CATEGORIES);
 }

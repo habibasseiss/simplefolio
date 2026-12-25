@@ -23,7 +23,7 @@ import { computeChart, sliceChart } from "@/domain/portfolio/chart"
 import { summarizeDividends } from "@/domain/portfolio/dividend-income"
 import { averageCost, buildPositions } from "@/domain/portfolio/position"
 import { fetchQuote } from "@/integrations/yahoo"
-import { isWithinRange, parseDateRange } from "@/lib/search-params"
+import { isWithinRange, parseDateRange, splitParam } from "@/lib/search-params"
 import { loadConverter } from "@/services/fx"
 
 export default async function SymbolPage({
@@ -31,7 +31,7 @@ export default async function SymbolPage({
   searchParams,
 }: {
   params: Promise<{ ticker: string }>
-  searchParams: Promise<{ from?: string; to?: string; accounts?: string }>
+  searchParams: Promise<{ from?: string; to?: string; accounts?: string | string[] }>
 }) {
   const { ticker } = await params
   const filters = await searchParams
@@ -42,11 +42,11 @@ export default async function SymbolPage({
     findTransactions(getCurrentUserId(), { symbol }),
     findSymbol(symbol),
   ])
-  const instrumentProvider = (record?.instrumentProvider ??
-    allTransactions[0]?.instrumentProvider ??
+  // Transactions decide which prices are synced, so they come first.
+  const instrument = allTransactions[0] ?? record
+  const instrumentProvider = (instrument?.instrumentProvider ??
     "YAHOO") as ProviderId
-  const isBond =
-    (record?.instrumentType ?? allTransactions[0]?.instrumentType) === "BOND"
+  const isBond = instrument?.instrumentType === "BOND"
 
   const [priceMap, quote] = await Promise.all([
     findPrices([{ symbol, instrumentProvider }]),
@@ -61,7 +61,7 @@ export default async function SymbolPage({
   const prices = priceMap.get(symbol) ?? []
   const latest = prices.at(-1)
 
-  const selectedAccountIds = filters.accounts?.split(",")
+  const selectedAccountIds = splitParam(filters.accounts)
   const selected = selectedAccountIds
     ? allTransactions.filter((tx) => selectedAccountIds.includes(tx.accountId))
     : allTransactions

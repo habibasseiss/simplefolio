@@ -88,7 +88,7 @@ function PositionRow({
       <TableCell>
         <Link href={`/symbol/${symbol}`} className="hover:underline">
           <span className="font-semibold">
-            {instrumentType === "BOND" ? name : symbol}
+            {instrumentType === "BOND" ? (name ?? symbol) : symbol}
           </span>
           {instrumentType === "EQUITY" && name && (
             <span className="block text-xs text-muted-foreground">{name}</span>

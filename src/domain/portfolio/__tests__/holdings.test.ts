@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHoldings, splitByPosition } from "../holdings";
+import { buildHoldings, sumHoldings, splitByPosition } from "../holdings";
 import { buildPositions } from "../position";
 import type { LedgerEntry } from "../types";
 
@@ -50,6 +50,34 @@ describe("buildPositions", () => {
   });
 });
 
+describe("same-day trades", () => {
+  const recorded = (entry: LedgerEntry, minute: number): LedgerEntry => ({
+    ...entry,
+    createdAt: new Date(Date.UTC(2025, 0, 1, 0, minute)),
+  });
+  const opening = trade("BUY", "2024-01-01", 10, 100);
+  const sell = trade("SELL", "2024-06-01", 10, 150);
+  const buy = trade("BUY", "2024-06-01", 10, 150);
+  const costOf = (entries: LedgerEntry[]) =>
+    buildPositions(entries, () => 1).get("VT");
+
+  it("keep the order in which they were recorded", () => {
+    expect(
+      costOf([recorded(buy, 2), recorded(sell, 1), recorded(opening, 0)]),
+    ).toEqual({ shares: 10, cost: 1500 });
+    expect(
+      costOf([recorded(sell, 2), recorded(buy, 1), recorded(opening, 0)]),
+    ).toEqual({ shares: 10, cost: 1250 });
+  });
+
+  it("put purchases first when the sale needs them", () => {
+    expect(costOf([recorded(sell, 1), recorded(buy, 2)])).toEqual({
+      shares: 0,
+      cost: 0,
+    });
+  });
+});
+
 describe("buildHoldings", () => {
   const instruments = [
     { symbol: "VT", name: "World", instrumentType: "EQUITY", instrumentProvider: "YAHOO" },
@@ -72,6 +100,7 @@ describe("buildHoldings", () => {
     expect(holdings.map((h) => h.symbol)).toEqual(["VT", "NEW"]);
     expect(holdings[0]).toMatchObject({ price: 60, value: 120, pnl: 20, pnlPct: 20, averageCost: 50 });
     expect(holdings[1]).toMatchObject({ price: null, value: null, pnl: null, pnlPct: null });
+    expect(sumHoldings(holdings)).toEqual({ value: 120, cost: 100 });
   });
 });
 
