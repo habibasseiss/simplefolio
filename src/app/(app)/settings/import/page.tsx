@@ -1,12 +1,10 @@
 "use client"
 
-import {
-  batchImportAction,
-  type BatchImportResult,
-} from "@/actions/batch-import.actions"
+import { batchImportAction } from "@/actions/batch-import.actions"
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Button } from "@/components/ui/button"
+import type { BatchImportResult } from "@/services/import"
 import { CheckCircle2Icon, Loader2Icon, UploadIcon, XCircleIcon } from "lucide-react"
 import { useRef, useState, useTransition } from "react"
 

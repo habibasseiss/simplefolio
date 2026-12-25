@@ -1,9 +1,9 @@
 "use client"
 
-import type { ActionResult } from "@/actions/account.actions"
+import type { ActionResult } from "@/actions/types"
+import { FormError, FormField, NativeSelect } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { useActionState } from "react"
 import { DeleteAccountButton } from './delete-account-button'
 
@@ -26,11 +26,11 @@ export function AccountForm({
   submitLabel = "Save",
 }: AccountFormProps) {
   const [state, formAction, isPending] = useActionState(action, {})
+  const errors = state.fieldErrors
 
   return (
     <form action={formAction} className="flex flex-col gap-6 max-w-md">
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="name">Account Name</Label>
+      <FormField id="name" label="Account Name" errors={errors?.name}>
         <Input
           id="name"
           name="name"
@@ -38,34 +38,24 @@ export function AccountForm({
           defaultValue={defaultValues?.name}
           required
         />
-        {state.fieldErrors?.name && (
-          <p className="text-sm text-destructive">{state.fieldErrors.name[0]}</p>
-        )}
-      </div>
+      </FormField>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="currency">Currency</Label>
-        <select
+      <FormField id="currency" label="Currency" errors={errors?.currency}>
+        <NativeSelect
           id="currency"
           name="currency"
           defaultValue={defaultValues?.currency ?? "USD"}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="w-full"
         >
           {CURRENCIES.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
-        </select>
-        {state.fieldErrors?.currency && (
-          <p className="text-sm text-destructive">
-            {state.fieldErrors.currency[0]}
-          </p>
-        )}
-      </div>
+        </NativeSelect>
+      </FormField>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="website">Website</Label>
+      <FormField id="website" label="Website" errors={errors?.website}>
         <Input
           id="website"
           name="website"
@@ -73,19 +63,11 @@ export function AccountForm({
           placeholder="e.g. https://www.chase.com"
           defaultValue={defaultValues?.website ?? ""}
         />
-        {state.fieldErrors?.website && (
-          <p className="text-sm text-destructive">
-            {state.fieldErrors.website[0]}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      {state.error && (
-        <p className="text-sm text-destructive">{state.error}</p>
-      )}
+      <FormError message={state.error} />
 
       <div className="flex-1 flex items-center gap-2">
-
         {defaultValues?.id && (
           <DeleteAccountButton accountId={defaultValues.id} />
         )}

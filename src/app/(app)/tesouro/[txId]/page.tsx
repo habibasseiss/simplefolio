@@ -3,9 +3,9 @@ import { DeleteTransactionButton } from "@/components/delete-transaction-button"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { TesouroBondTransactionForm } from "@/components/tesouro-transaction-form"
-import { findAccountsByUserId } from "@/repositories/account.repository"
-import { findTransactionById } from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { findAccounts } from "@/data/accounts"
+import { findTransactionById } from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import { notFound } from "next/navigation"
 
 export default async function EditTesouroBondTransactionPage({
@@ -14,11 +14,11 @@ export default async function EditTesouroBondTransactionPage({
   params: Promise<{ txId: string }>
 }) {
   const { txId } = await params
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
 
   const [transaction, accounts] = await Promise.all([
     findTransactionById(txId, userId),
-    findAccountsByUserId(userId),
+    findAccounts(userId),
   ])
 
   if (!transaction) notFound()
@@ -43,7 +43,7 @@ export default async function EditTesouroBondTransactionPage({
           defaultAccountId={transaction.account.id}
           defaultValues={{
             symbol: transaction.symbol,
-            type: transaction.type as "BUY" | "SELL",
+            type: transaction.type === "SELL" ? "SELL" : "BUY",
             date: transaction.date,
             quantity: transaction.quantity,
             unitPrice: transaction.unitPrice,

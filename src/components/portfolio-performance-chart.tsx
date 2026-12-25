@@ -1,6 +1,11 @@
 "use client"
 
 import {
+  TimeRangeToggle,
+  useTimeRange,
+} from "@/components/chart-time-range"
+import { gainLossClass } from "@/components/gain-loss"
+import {
   Area,
   AreaChart,
   CartesianGrid,
@@ -23,12 +28,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
-import {
-  ToggleGroup,
-  ToggleGroupItem,
-} from "@/components/ui/toggle-group"
-import type { ChartPoint } from "@/lib/portfolio"
-import * as React from "react"
+import type { ChartPoint } from "@/domain/portfolio/chart"
 
 const chartConfig = {
   performance: {
@@ -49,27 +49,7 @@ export function PortfolioPerformanceChart({
   data,
   description = "Weekly portfolio return vs cost basis",
 }: PortfolioPerformanceChartProps) {
-  const [timeRange, setTimeRange] = React.useState("Total")
-
-  const filteredData = React.useMemo(() => {
-    if (timeRange === "Total" || data.length === 0) return data
-
-    const latestDateStr = data[data.length - 1].date
-    const latestDate = new Date(latestDateStr + "T00:00:00Z")
-    let cutoffDate = new Date(latestDate)
-
-    if (timeRange === "YTD") {
-      cutoffDate = new Date(Date.UTC(latestDate.getUTCFullYear(), 0, 1))
-    } else if (timeRange === "1Y") {
-      cutoffDate.setUTCFullYear(latestDate.getUTCFullYear() - 1)
-    } else if (timeRange === "3Y") {
-      cutoffDate.setUTCFullYear(latestDate.getUTCFullYear() - 3)
-    } else if (timeRange === "5Y") {
-      cutoffDate.setUTCFullYear(latestDate.getUTCFullYear() - 5)
-    }
-
-    return data.filter((d) => new Date(d.date + "T00:00:00Z") >= cutoffDate)
-  }, [data, timeRange])
+  const { timeRange, setTimeRange, filteredData } = useTimeRange(data)
 
   if (filteredData.length === 0) {
     return null
@@ -103,31 +83,13 @@ export function PortfolioPerformanceChart({
         <div className="flex flex-col gap-1">
           <CardDescription>{description}</CardDescription>
           <CardTitle
-            className={`text-2xl tabular-nums ${isPositive
-              ? "text-green-600 dark:text-green-400"
-              : "text-red-600 dark:text-red-400"
-              }`}
+            className={`text-2xl tabular-nums ${gainLossClass(latestPct)}`}
           >
             {isPositive ? "+" : ""}
             {latestPct.toFixed(2)}%
           </CardTitle>
         </div>
-        <ToggleGroup
-          type="single"
-          value={timeRange}
-          onValueChange={(v) => {
-            if (v) setTimeRange(v)
-          }}
-          variant="outline"
-          size="sm"
-          className="hidden sm:flex"
-        >
-          <ToggleGroupItem value="YTD" className="px-2 sm:px-3 text-xs">YTD</ToggleGroupItem>
-          <ToggleGroupItem value="1Y" className="px-2 sm:px-3 text-xs">1Y</ToggleGroupItem>
-          <ToggleGroupItem value="3Y" className="px-2 sm:px-3 text-xs">3Y</ToggleGroupItem>
-          <ToggleGroupItem value="5Y" className="px-2 sm:px-3 text-xs">5Y</ToggleGroupItem>
-          <ToggleGroupItem value="Total" className="px-2 sm:px-3 text-xs">Total</ToggleGroupItem>
-        </ToggleGroup>
+        <TimeRangeToggle value={timeRange} onChange={setTimeRange} />
       </CardHeader>
       <CardContent className="px-2 pt-4 sm:px-6 sm:pt-6">
         <ChartContainer

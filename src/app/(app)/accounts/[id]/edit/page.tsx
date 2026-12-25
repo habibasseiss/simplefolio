@@ -2,8 +2,8 @@ import { updateAccountAction } from "@/actions/account.actions"
 import { AccountForm } from "@/components/account-form"
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
-import { findAccountById } from "@/repositories/account.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { findAccountById } from "@/data/accounts"
+import { getCurrentUserId } from "@/data/user"
 import { notFound } from "next/navigation"
 
 export default async function EditAccountPage({
@@ -12,7 +12,7 @@ export default async function EditAccountPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
   const account = await findAccountById(id, userId)
 
   if (!account) notFound()

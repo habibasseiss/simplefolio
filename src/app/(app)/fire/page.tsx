@@ -1,120 +1,64 @@
-import { Suspense } from "react"
-
-import { CurrencyToggle } from "@/components/currency-toggle"
+import { CurrencyActions } from "@/components/currency-actions"
 import { FirePlanner } from "@/components/fire/fire-planner"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
-import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
+import { PortfolioWarnings } from "@/components/portfolio-warnings"
+import { getCurrentUserId } from "@/data/user"
 import { classifyAllocationBuckets } from "@/domain/fire/fire.utils"
-import { DISPLAY_CURRENCIES, resolveDisplayCurrency } from "@/lib/display-currencies"
-import { getExchangeRate, getRatesTo } from "@/lib/fx"
-import { findPriceHistory } from "@/repositories/price-history.repository"
-import {
-  findAllSymbols,
-  findAllTransactionsForUser,
-} from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { calculateAverageMonthlySavings } from "@/domain/fire/monthly-savings"
+import { resolveDisplayCurrency } from "@/lib/display-currencies"
+import { loadConverter } from "@/services/fx"
+import { loadPortfolio } from "@/services/portfolio"
 
 export default async function FirePage({
   searchParams,
 }: {
   searchParams: Promise<{ currency?: string }>
 }) {
-  const { currency: rawCurrency } = await searchParams
-  const displayCurrency = resolveDisplayCurrency(rawCurrency)
-  const userId = await getDefaultUserId()
-
-  const [allTransactions, symbols] = await Promise.all([
-    findAllTransactionsForUser(userId),
-    findAllSymbols(userId),
-  ])
-
-  const priceHistories = await Promise.all(
-    symbols.map((symbol) =>
-      findPriceHistory(symbol.symbol, symbol.instrumentProvider),
-    ),
+  const { currency: requested } = await searchParams
+  const portfolio = await loadPortfolio(
+    getCurrentUserId(),
+    resolveDisplayCurrency(requested),
   )
-  const priceHistoryMap = new Map(
-    symbols.map((symbol, index) => [symbol.symbol, priceHistories[index]]),
-  )
-  const priceCurrencies = symbols.map(
-    (symbol) => priceHistoryMap.get(symbol.symbol)?.at(-1)?.currency ?? "USD",
-  )
-  const accountCurrencies = allTransactions.map((tx) => tx.account.currency)
-  const fxRates = await getRatesTo(
-    [...priceCurrencies, ...accountCurrencies],
-    "USD",
-  )
-  const displayRate = await getExchangeRate("USD", displayCurrency)
-  const rate = (currency: string) => fxRates.get(currency) ?? 1
 
-  const positions = symbols
-    .map((symbol) => {
-      const txs = allTransactions
-        .filter(
-          (tx) =>
-            tx.symbol === symbol.symbol &&
-            (tx.type === "BUY" || tx.type === "SELL"),
-        )
-        .sort((a, b) => a.date.getTime() - b.date.getTime())
+  // The planner's defaults are in USD. The portfolio's converter only knows USD
+  // when a holding needed it, so ask for the rate explicitly.
+  const usd = await loadConverter(["USD"], portfolio.currency)
+  const hasUsdRate = usd.target === portfolio.currency
+  const displayRate = hasUsdRate ? usd.rateOf("USD") : 1
+  const warnings = hasUsdRate
+    ? portfolio.warnings
+    : [
+        ...portfolio.warnings,
+        "The USD exchange rate is unavailable. Default assumptions are not converted.",
+      ]
 
-      let shares = 0
-      for (const tx of txs) {
-        if (tx.type === "BUY") shares += tx.quantity
-        if (tx.type === "SELL") shares -= tx.quantity
-      }
-
-      const lastRow = priceHistoryMap.get(symbol.symbol)?.at(-1)
-      const latestClose = lastRow?.close ?? 0
-      const priceCurrency = lastRow?.currency ?? "USD"
-      const value = shares * latestClose * rate(priceCurrency) * displayRate
-
-      return {
-        symbol: symbol.symbol,
-        instrumentType: symbol.instrumentType,
-        shares,
-        value,
-      }
-    })
-    .filter((position) => position.shares > 0.00001)
-
-  const currentPortfolio = positions.reduce(
-    (sum, position) => sum + position.value,
-    0,
-  )
-  const allocationBuckets = classifyAllocationBuckets(positions)
+  const holdings = portfolio.holdings.map((holding) => ({
+    symbol: holding.symbol,
+    instrumentType: holding.instrumentType,
+    value: holding.value ?? 0,
+  }))
   const monthlySavingsUsd = calculateAverageMonthlySavings(
-    allTransactions.map((tx) => ({
-      type: tx.type,
-      isDrip: tx.isDrip,
-      date: tx.date,
-      total: calcTransactionTotal(tx) * rate(tx.account.currency),
-    })),
+    portfolio.transactions,
+    (currency) => portfolio.rateOf(currency) / displayRate,
   )
-  const currentYear = new Date().getFullYear()
 
   return (
     <Page>
       <SetHeader>
         <h1 className="text-base font-medium">FIRE Predictor</h1>
       </SetHeader>
-      {DISPLAY_CURRENCIES.length > 1 && (
-        <SetActions>
-          <Suspense>
-            <CurrencyToggle
-              currencies={DISPLAY_CURRENCIES}
-              activeCurrency={displayCurrency}
-            />
-          </Suspense>
-        </SetActions>
-      )}
+      <SetActions>
+        <CurrencyActions currency={portfolio.currency} />
+      </SetActions>
+      <PortfolioWarnings warnings={warnings} />
 
       <FirePlanner
-        currency={displayCurrency}
-        currentPortfolio={currentPortfolio}
-        currentYear={currentYear}
+        currency={portfolio.currency}
+        currentPortfolio={holdings.reduce((sum, h) => sum + h.value, 0)}
+        currentYear={new Date().getFullYear()}
         displayRate={displayRate}
-        allocationBuckets={allocationBuckets}
+        allocationBuckets={classifyAllocationBuckets(holdings)}
         initialAssumptions={{
           annualExpenses: 50000,
           monthlySavings: monthlySavingsUsd,
@@ -126,22 +70,4 @@ export default async function FirePage({
       />
     </Page>
   )
-}
-
-function calculateAverageMonthlySavings(
-  transactions: Array<{
-    type: string
-    isDrip: boolean
-    date: Date
-    total: number
-  }>,
-) {
-  const now = new Date()
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1))
-  const externalBuys = transactions.filter(
-    (tx) => tx.type === "BUY" && !tx.isDrip && tx.date >= start,
-  )
-  const total = externalBuys.reduce((sum, tx) => sum + tx.total, 0)
-
-  return total > 0 ? Math.round(total / 12) : 3800
 }

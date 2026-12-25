@@ -1,17 +1,18 @@
 import { AccountFavicon } from "@/components/account-favicon"
+import { EmptyState } from "@/components/empty-state"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { findAccountsByUserId } from "@/repositories/account.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { findAccounts } from "@/data/accounts"
+import { getCurrentUserId } from "@/data/user"
 import { PencilIcon, PlusIcon, WalletIcon } from "lucide-react"
 import Link from "next/link"
 
 export default async function AccountsPage() {
-  const userId = await getDefaultUserId()
-  const accounts = await findAccountsByUserId(userId)
+  const userId = getCurrentUserId()
+  const accounts = await findAccounts(userId)
 
   return (
     <Page>
@@ -28,21 +29,19 @@ export default async function AccountsPage() {
       </SetActions>
 
       {accounts.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-4 rounded-lg border border-dashed py-16 text-center">
-          <WalletIcon className="size-10 text-muted-foreground" />
-          <div>
-            <p className="font-medium">No accounts yet</p>
-            <p className="text-sm text-muted-foreground">
-              Create your first account to get started.
-            </p>
-          </div>
-          <Button asChild size="sm">
-            <Link href="/accounts/new">
-              <PlusIcon className="size-4" />
-              New Account
-            </Link>
-          </Button>
-        </div>
+        <EmptyState
+          icon={WalletIcon}
+          title="No accounts yet"
+          description="Create your first account to get started."
+          action={
+            <Button asChild size="sm">
+              <Link href="/accounts/new">
+                <PlusIcon className="size-4" />
+                New Account
+              </Link>
+            </Button>
+          }
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {accounts.map((account) => (

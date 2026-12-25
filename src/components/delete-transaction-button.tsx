@@ -4,6 +4,7 @@ import { deleteTransactionAction } from "@/actions/transaction.actions"
 import { Button } from "@/components/ui/button"
 import { Trash2Icon } from "lucide-react"
 import { useTransition } from "react"
+import { toast } from "sonner"
 
 export function DeleteTransactionButton({
   txId,
@@ -15,12 +16,14 @@ export function DeleteTransactionButton({
   function handleDelete() {
     if (!confirm("Delete this transaction? This cannot be undone.")) return
     startTransition(async () => {
-      await deleteTransactionAction(txId)
+      const result = await deleteTransactionAction(txId)
+      if (result?.error) toast.error(result.error)
     })
   }
 
   return (
     <Button
+      type="button"
       variant="outline"
       size="sm"
       className="text-destructive hover:text-destructive"

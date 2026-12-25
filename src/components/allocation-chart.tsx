@@ -19,7 +19,7 @@ import {
   groupBondsByType,
   type AllocationAssetType,
   type AllocationItem,
-} from "@/lib/allocation"
+} from "@/domain/portfolio/allocation"
 import { getCurrencyLocale } from "@/lib/format"
 import Link from "next/link"
 import { useState } from "react"

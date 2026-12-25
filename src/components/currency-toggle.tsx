@@ -21,7 +21,10 @@ export function CurrencyToggle({ currencies, activeCurrency }: CurrencyTogglePro
     const savedCurrency = window.localStorage.getItem(CURRENCY_STORAGE_KEY)
 
     if (rawCurrency) {
-      window.localStorage.setItem(CURRENCY_STORAGE_KEY, activeCurrency)
+      // Not `activeCurrency`: it is a fallback while a rate is unavailable.
+      if (currencies.includes(rawCurrency)) {
+        window.localStorage.setItem(CURRENCY_STORAGE_KEY, rawCurrency)
+      }
       return
     }
 

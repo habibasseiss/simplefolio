@@ -1,98 +1,84 @@
 "use client";
 
-import { importAllDividendsAction } from "@/actions/dividend.actions";
-import { syncAllPriceHistoryAction } from "@/actions/price-history.actions";
-import {
-  backfillPtaxSnapshotsAction,
-  syncPtaxRatesAction,
-} from "@/actions/ptax.actions";
-import { Button } from "@/components/ui/button";
 import { RefreshCwIcon } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
 import { toast } from "sonner";
+import { syncAllAction } from "@/actions/sync.actions";
+import { SyncButton, toastError } from "@/components/sync-button";
+import type { SyncReport } from "@/services/sync";
 
-export function SyncAllButton() {
-  const [isPending, startTransition] = useTransition();
-  const router = useRouter();
+async function run(toastId?: string | number) {
+  const report = await syncAllAction();
+  const problems = describeProblems(report);
+  const changes = describeChanges(report);
 
-  function handleClick() {
-    startTransition(async () => {
-      const toastId = toast.loading("Syncing data…");
-
-      try {
-        // Step 1: dividends + prices in parallel
-        const [dividends, prices] = await Promise.allSettled([
-          importAllDividendsAction(false),
-          syncAllPriceHistoryAction(),
-        ]);
-
-        // Step 2: PTAX rates (after dividends so new transactions are included)
-        const ptaxSync = await syncPtaxRatesAction();
-
-        // Step 3: backfill fxSnapshots on any transactions still missing them
-        const ptaxBackfill = await backfillPtaxSnapshotsAction();
-
-        const errors: string[] = [];
-        if (dividends.status === "rejected") {
-          errors.push(`Dividends: ${String(dividends.reason)}`);
-        } else if (dividends.value.errors.length > 0) {
-          errors.push(
-            `Dividends: could not fetch ${dividends.value.errors.map((e) => e.symbol).join(", ")}`,
-          );
-        }
-        if (prices.status === "rejected") {
-          errors.push(`Prices: ${String(prices.reason)}`);
-        } else if (prices.value.errors.length > 0) {
-          errors.push(
-            `Prices: could not fetch ${prices.value.errors.join(", ")}`,
-          );
-        }
-        if (ptaxSync.errors.length > 0) {
-          errors.push(`PTAX: ${ptaxSync.errors.join(", ")}`);
-        }
-
-        const dividendsInserted =
-          dividends.status === "fulfilled" ? dividends.value.inserted : 0;
-        const pricesSynced =
-          prices.status === "fulfilled" ? prices.value.synced : 0;
-        const successes = [
-          dividendsInserted > 0 && `${dividendsInserted} new dividend(s)`,
-          pricesSynced > 0 && `${pricesSynced} price point(s)`,
-          ptaxSync.synced > 0 && `${ptaxSync.synced} PTAX rate(s)`,
-          ptaxBackfill.updated > 0 &&
-          `${ptaxBackfill.updated} snapshot(s) backfilled`,
-        ].filter(Boolean);
-        const successMessage =
-          successes.join(", ") || "Everything else is already up to date";
-
-        if (errors.length > 0) {
-          toast.error("Sync completed with errors", {
-            id: toastId,
-            description: `${errors.join(" · ")}. ${successMessage}.`,
-            duration: 12000,
-          });
-        } else {
-          toast.success(successes.join(", ") || "Everything is already up to date", {
-            id: toastId,
-          });
-        }
-
-        router.refresh();
-      } catch (err) {
-        toast.error("Sync failed", {
-          id: toastId,
-          description: err instanceof Error ? err.message : String(err),
-          duration: 12000,
-        });
-      }
+  if (problems.length > 0) {
+    const summary = changes || "Everything else is already up to date";
+    toastError(
+      "Sync completed with errors",
+      `${problems.join(" · ")}. ${summary}.`,
+      toastId,
+    );
+  } else {
+    toast.success(changes || "Everything is already up to date", {
+      id: toastId,
     });
   }
+}
 
+function describeProblems(report: SyncReport): string[] {
+  const { dividends, prices, ptaxSync, ptaxBackfill } = report;
+  const problems: string[] = [];
+
+  if ("error" in dividends) {
+    problems.push(`Dividends: ${dividends.error}`);
+  } else if (dividends.errors.length > 0) {
+    const symbols = dividends.errors.map(({ symbol }) => symbol).join(", ");
+    problems.push(`Dividends: could not import ${symbols}`);
+  }
+  if ("error" in prices) {
+    problems.push(`Prices: ${prices.error}`);
+  } else if (prices.errors.length > 0) {
+    problems.push(`Prices: could not fetch ${prices.errors.join(", ")}`);
+  }
+  if ("error" in ptaxSync) {
+    problems.push(`PTAX: ${ptaxSync.error}`);
+  } else if (ptaxSync.errors.length > 0) {
+    problems.push(`PTAX: ${ptaxSync.errors.join(", ")}`);
+  }
+  if ("error" in ptaxBackfill) {
+    problems.push(`PTAX snapshots: ${ptaxBackfill.error}`);
+  }
+  return problems;
+}
+
+function describeChanges(report: SyncReport): string {
+  const { dividends, prices, ptaxSync, ptaxBackfill } = report;
+  const changes: [count: number, label: string][] = [
+    ["error" in dividends ? 0 : dividends.inserted, "new dividend(s)"],
+    ["error" in prices ? 0 : prices.synced, "price point(s)"],
+    ["error" in ptaxSync ? 0 : ptaxSync.synced, "PTAX rate(s)"],
+    [
+      "error" in ptaxBackfill ? 0 : ptaxBackfill.updated,
+      "snapshot(s) backfilled",
+    ],
+  ];
+  return changes
+    .filter(([count]) => count > 0)
+    .map(([count, label]) => `${count} ${label}`)
+    .join(", ");
+}
+
+export function SyncAllButton() {
   return (
-    <Button variant="outline" onClick={handleClick} disabled={isPending}>
-      <RefreshCwIcon className={isPending ? "animate-spin" : ""} />
-      {isPending ? "Syncing…" : "Sync All"}
-    </Button>
+    <SyncButton
+      label="Sync All"
+      pendingLabel="Syncing…"
+      failureTitle="Sync failed"
+      loadingMessage="Syncing data…"
+      icon={(isPending) => (
+        <RefreshCwIcon className={isPending ? "animate-spin" : ""} />
+      )}
+      run={run}
+    />
   );
 }

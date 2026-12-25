@@ -1,3 +1,4 @@
+import { gainLossClass } from "@/components/gain-loss"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatCurrency } from "@/lib/format"
 import { TrendingUpIcon } from "lucide-react"
@@ -72,7 +73,7 @@ export function PortfolioStatsCard({
           </span>
         </Row>
         <Row label="Absolute Gross Performance">
-          <span className={grossPerformance >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}>
+          <span className={gainLossClass(grossPerformance)}>
             {grossPerformance >= 0 ? "+" : ""}
             {formatCurrency(grossPerformance, currency)}
             {grossPct !== null && (
@@ -84,7 +85,7 @@ export function PortfolioStatsCard({
         </Row>
         <Row label="Time-Weighted Return (TWR)">
           {twr !== null ? (
-            <span className={twr >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}>
+            <span className={gainLossClass(twr)}>
               {twr >= 0 ? "+" : ""}
               {(twr * 100).toFixed(2)}%
             </span>
@@ -94,7 +95,7 @@ export function PortfolioStatsCard({
         </Row>
         <Row label="Annualized Performance (XIRR)">
           {annualizedReturn !== null ? (
-            <span className={annualizedReturn >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}>
+            <span className={gainLossClass(annualizedReturn)}>
               {annualizedReturn >= 0 ? "+" : ""}
               {(annualizedReturn * 100).toFixed(2)}% / yr
             </span>

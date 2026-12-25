@@ -50,20 +50,23 @@ model Transaction {
   account            Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+
+  @@index([accountId, date])
+  @@index([symbol])
 }
 
-// Weekly adjusted-close prices fetched from a data provider.
-// One row per (symbol, instrumentProvider, week). Synced incrementally — only missing weeks are fetched.
+// Weekly close prices fetched from a data provider.
+// Synced incrementally — only recent and missing weeks are fetched.
 model PriceHistory {
   id                 String   @id @default(cuid())
   symbol             String
   instrumentProvider String   @default("YAHOO")
-  date               DateTime // Monday midnight UTC (week start)
-  close              Float // Split-adjusted close price
+  date               DateTime // midnight UTC; week start, or the last trading day for the current week
+  close              Float // Close adjusted for splits but not for dividends, which are separate transactions
   currency           String
+  dividendAdjusted   Boolean  @default(false) // legacy adjusted close; replaced by the next sync
 
   @@unique([symbol, instrumentProvider, date])
-  @@index([symbol, instrumentProvider])
 }
 
 // Official FX closing rates fetched from an authoritative source (e.g. BCB PTAX).
@@ -79,15 +82,18 @@ model FxRateHistory {
   sellRate Float // cotacaoVenda  — BCB's sell rate
 
   @@unique([date, currency, source])
-  @@index([date, currency])
+  @@index([currency, source])
 }
 
 // Cached instrument metadata.
 // Populated whenever a user selects a symbol via the search combobox or adds a bond transaction.
 model Symbol {
-  ticker             String  @id
-  name               String?
-  exchange           String?
-  instrumentType     String  @default("EQUITY") // "EQUITY" | "BOND"
-  instrumentProvider String  @default("YAHOO") // "YAHOO" | "TESOURO"
+  ticker                String  @id
+  name                  String?
+  exchange              String?
+  instrumentType        String  @default("EQUITY") // "EQUITY" | "BOND"
+  instrumentProvider    String  @default("YAHOO") // "YAHOO" | "TESOURO"
+  // Tax withheld from its dividends can be recovered abroad (e.g. US Treasury
+  // bill ETFs), so it gives no tax credit in Brazil. Set on the Reports page.
+  withholdingRefundable Boolean @default(false)
 }

@@ -1,248 +1,297 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import * as finance from "@/lib/finance";
-import * as accountRepo from "@/repositories/account.repository";
-import * as symbolRepo from "@/repositories/symbol.repository";
-import * as txRepo from "@/repositories/transaction.repository";
-import * as userRepo from "@/repositories/user.repository";
-import * as cache from "next/cache";
+import { findAccountById } from "@/data/accounts";
+import { saveSymbol } from "@/data/symbols";
+import {
+  createTransactions,
+  deleteTransaction,
+  findTransactionById,
+  type TransactionRow,
+  updateTransaction,
+} from "@/data/transactions";
+import { fetchSymbolInfo } from "@/integrations/yahoo";
+import { getPtaxSnapshot } from "@/services/sync/ptax";
+import { revalidatePath } from "next/cache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createTesouroTransactionAction,
+  updateTesouroTransactionAction,
+} from "../tesouro.actions";
 import {
   createTransactionAction,
   deleteTransactionAction,
   updateTransactionAction,
 } from "../transaction.actions";
-import * as ptaxActions from "@/actions/ptax.actions";
-import { prisma } from "@/lib/prisma";
 
-vi.mock("@/repositories/account.repository");
-vi.mock("@/repositories/symbol.repository");
-vi.mock("@/repositories/transaction.repository");
-vi.mock("@/repositories/user.repository");
-vi.mock("@/lib/finance");
+vi.mock("@/data/accounts");
+vi.mock("@/data/symbols");
+vi.mock("@/data/transactions");
+vi.mock("@/data/user", () => ({ getCurrentUserId: () => "user-1" }));
+vi.mock("@/integrations/yahoo");
+vi.mock("@/services/sync/ptax", () => ({ getPtaxSnapshot: vi.fn() }));
 vi.mock("next/cache");
-vi.mock("@/actions/ptax.actions");
-vi.mock("@/lib/prisma", () => ({
-  prisma: { transaction: { update: vi.fn() } },
-}));
-
-class RedirectError extends Error {}
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((url: string) => {
-    throw new RedirectError(url);
+    throw new Error(`redirect:${url}`);
   }),
 }));
 
-describe("Transaction Actions", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("user-1");
-    vi.mocked(accountRepo.findAccountById).mockResolvedValue({
-      id: "acc-1",
-      name: "TFSA",
-      currency: "CAD",
-      website: null,
-      userId: "user-1",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-    vi.mocked(finance.getFinanceProvider).mockReturnValue({
-      getSymbolInfo: vi.fn().mockResolvedValue({
-        name: "Apple Inc.",
-        exchange: "NASDAQ",
+const SNAPSHOT = { "USD/BRL": { source: "PTAX", buy: 5.1, sell: 5.2 } };
+
+const CURRENCIES: Record<string, string> = {
+  "acc-1": "USD",
+  "acc-2": "USD",
+  "acc-brl": "BRL",
+};
+
+const stored = {
+  id: "tx-1",
+  type: "BUY",
+  symbol: "AAPL",
+  instrumentType: "EQUITY",
+  instrumentProvider: "YAHOO",
+  date: new Date("2024-03-01"),
+  isDrip: true,
+  accountId: "acc-1",
+  account: { id: "acc-1", name: "One", currency: "USD" },
+} as TransactionRow;
+
+const equityFields = {
+  type: "BUY",
+  symbol: "aapl",
+  date: "2024-03-01",
+  quantity: "10",
+  unitPrice: "150",
+};
+
+const bondFields = {
+  type: "BUY",
+  bondName: "Tesouro IPCA+ 2029",
+  date: "2024-03-01",
+  quantity: "0.5",
+  unitPrice: "3000",
+};
+
+function form(fields: Record<string, string>) {
+  const formData = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    formData.append(name, value);
+  }
+  return formData;
+}
+
+/** The data argument of the last stored update. */
+const updatedData = () => vi.mocked(updateTransaction).mock.lastCall![1];
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+  vi.mocked(findAccountById).mockImplementation((async (id: string) =>
+    CURRENCIES[id]
+      ? { id, currency: CURRENCIES[id] }
+      : null) as unknown as typeof findAccountById);
+  vi.mocked(findTransactionById).mockResolvedValue(stored);
+  vi.mocked(getPtaxSnapshot).mockResolvedValue(SNAPSHOT);
+  vi.mocked(fetchSymbolInfo).mockResolvedValue({
+    name: "Apple Inc.",
+    exchange: "NASDAQ",
+  });
+});
+
+describe("createTransactionAction", () => {
+  it("saves the transaction and its FX snapshot in one write", async () => {
+    await expect(
+      createTransactionAction("acc-1", {}, form(equityFields)),
+    ).rejects.toThrow("redirect:/accounts/acc-1");
+
+    expect(getPtaxSnapshot).toHaveBeenCalledWith("USD", stored.date);
+    expect(createTransactions).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({
+        accountId: "acc-1",
+        type: "BUY",
+        symbol: "AAPL",
+        quantity: 10,
+        unitPrice: 150,
+        fxSnapshots: SNAPSHOT,
       }),
-      getDividends: vi.fn(),
-    } as any);
-    vi.mocked(ptaxActions.buildPtaxSnapshotForTransaction).mockResolvedValue(null);
-    vi.mocked(prisma.transaction.update).mockResolvedValue({} as any);
+    ]);
+    expect(updateTransaction).not.toHaveBeenCalled();
+    expect(saveSymbol).toHaveBeenCalledWith({
+      ticker: "AAPL",
+      name: "Apple Inc.",
+      exchange: "NASDAQ",
+      instrumentType: "EQUITY",
+      instrumentProvider: "YAHOO",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/accounts/acc-1");
   });
 
-  describe("createTransactionAction", () => {
-    it("creates BUY transaction successfully", async () => {
-      const formData = new FormData();
-      formData.append("type", "BUY");
-      formData.append("symbol", "AAPL");
-      formData.append("date", "2024-03-01T00:00:00Z");
-      formData.append("quantity", "10");
-      formData.append("unitPrice", "150");
-
-      try {
-        await createTransactionAction("acc-1", {}, formData);
-        expect.unreachable("Should have thrown redirect");
-      } catch (e) {
-        expect(e).toBeInstanceOf(RedirectError);
-        expect((e as Error).message).toBe("/accounts/acc-1");
-      }
-
-      expect(txRepo.createTransaction).toHaveBeenCalledWith(
+  it("prefers the account chosen in the form", async () => {
+    await expect(
+      createTransactionAction(
         "acc-1",
-        expect.objectContaining({
-          type: "BUY",
-          symbol: "AAPL",
-          quantity: 10,
-          unitPrice: 150,
-        }),
-      );
-      expect(symbolRepo.upsertSymbol).toHaveBeenCalledWith({
-        ticker: "AAPL",
-        name: "Apple Inc.",
-        exchange: "NASDAQ",
-      });
-      expect(cache.revalidatePath).toHaveBeenCalledWith("/accounts/acc-1");
-    });
-
-    it("attaches fxSnapshots if available", async () => {
-      vi.mocked(txRepo.createTransaction).mockResolvedValue({ id: "tx-123" } as any);
-      vi.mocked(ptaxActions.buildPtaxSnapshotForTransaction).mockResolvedValue({
-        "CAD/BRL": { source: "PTAX", buy: 3.5, sell: 3.6 },
-      });
-
-      const formData = new FormData();
-      formData.append("type", "BUY");
-      formData.append("symbol", "AAPL");
-      formData.append("date", "2024-03-01T00:00:00Z");
-      formData.append("quantity", "10");
-      formData.append("unitPrice", "150");
-
-      try {
-        await createTransactionAction("acc-1", {}, formData);
-        expect.unreachable("Should have thrown redirect");
-      } catch (e) {
-        expect(e).toBeInstanceOf(RedirectError);
-        expect((e as Error).message).toBe("/accounts/acc-1");
-      }
-
-      expect(ptaxActions.buildPtaxSnapshotForTransaction).toHaveBeenCalledWith("CAD", new Date("2024-03-01T00:00:00Z"));
-      expect(prisma.transaction.update).toHaveBeenCalledWith({
-        where: { id: "tx-123" },
-        data: {
-          fxSnapshots: {
-            "CAD/BRL": { source: "PTAX", buy: 3.5, sell: 3.6 },
-          },
-        },
-      });
-    });
-
-    it("throws error if account not found", async () => {
-      vi.mocked(accountRepo.findAccountById).mockResolvedValue(null);
-      const formData = new FormData();
-      formData.append("type", "BUY");
-      formData.append("symbol", "AAPL");
-      formData.append("date", "2024-03-01");
-      formData.append("quantity", "10");
-      formData.append("unitPrice", "150");
-
-      await expect(createTransactionAction("acc-1", {}, formData)).rejects
-        .toThrow("Account not found");
-    });
+        {},
+        form({ ...equityFields, accountId: "acc-2" }),
+      ),
+    ).rejects.toThrow("redirect:/accounts/acc-2");
   });
 
-  describe("updateTransactionAction", () => {
-    it("updates transaction, snapshots PTAX, upserts symbol, and revalidates moved accounts", async () => {
-      vi.mocked(txRepo.findTransactionById).mockResolvedValue({
-        id: "tx-1",
-        accountId: "acc-old",
-        account: { id: "acc-old", name: "Old Account", currency: "USD" },
-      } as any);
-      vi.mocked(accountRepo.findAccountById).mockResolvedValue({
-        id: "acc-new",
-        name: "New Account",
-        currency: "USD",
-        website: null,
-        userId: "user-1",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-      vi.mocked(finance.getFinanceProvider).mockReturnValue({
-        getSymbolInfo: vi.fn().mockResolvedValue({
-          name: "Microsoft Corporation",
-          exchange: "NASDAQ",
-        }),
-        getDividends: vi.fn(),
-      } as any);
-      vi.mocked(ptaxActions.buildPtaxSnapshotForTransaction).mockResolvedValue({
-        "USD/BRL": { source: "PTAX", buy: 5.1, sell: 5.2 },
-      });
+  it("applies the configured NRA tax only when its box is checked", async () => {
+    vi.stubEnv("NRA_TAX", "0.3");
+    const dividend = { ...equityFields, type: "DIVIDEND" };
+    const submit = (fields: Record<string, string>) =>
+      createTransactionAction("acc-1", {}, form(fields)).catch(() => {});
 
-      const formData = new FormData();
-      formData.append("accountId", "acc-new");
-      formData.append("type", "BUY");
-      formData.append("symbol", "MSFT");
-      formData.append("date", "2024-04-01T00:00:00Z");
-      formData.append("quantity", "3");
-      formData.append("unitPrice", "250");
-      formData.append("fee", "1.5");
+    await submit({ ...dividend, applyNraTax: "0.3" });
+    await submit(dividend);
 
-      try {
-        await updateTransactionAction("tx-1", {}, formData);
-        expect.unreachable("Should have thrown redirect");
-      } catch (e) {
-        expect(e).toBeInstanceOf(RedirectError);
-        expect((e as Error).message).toBe("/accounts/acc-new");
-      }
+    expect(
+      vi.mocked(createTransactions).mock.calls.map(([[row]]) => row.nraTax),
+    ).toEqual([0.3, null]);
+  });
 
-      expect(txRepo.updateTransaction).toHaveBeenCalledWith(
+  it("returns field errors without saving", async () => {
+    const result = await createTransactionAction("acc-1", {}, form({}));
+    expect(result.fieldErrors?.symbol).toBeDefined();
+    expect(createTransactions).not.toHaveBeenCalled();
+  });
+
+  it("throws for an account of someone else", async () => {
+    await expect(
+      createTransactionAction("acc-other", {}, form(equityFields)),
+    ).rejects.toThrow("Account not found");
+    expect(createTransactions).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateTransactionAction", () => {
+  it("saves a moved transaction and revalidates both accounts", async () => {
+    await expect(
+      updateTransactionAction(
         "tx-1",
-        "acc-old",
-        expect.objectContaining({
-          accountId: "acc-new",
-          type: "BUY",
+        {},
+        form({
+          ...equityFields,
+          accountId: "acc-2",
           symbol: "MSFT",
-          date: new Date("2024-04-01T00:00:00Z"),
-          quantity: 3,
-          unitPrice: 250,
-          fee: 1.5,
+          date: "2024-04-01",
+          fee: "1.5",
         }),
-      );
-      expect(ptaxActions.buildPtaxSnapshotForTransaction).toHaveBeenCalledWith(
-        "USD",
-        new Date("2024-04-01T00:00:00Z"),
-      );
-      expect(prisma.transaction.update).toHaveBeenCalledWith({
-        where: { id: "tx-1" },
-        data: {
-          fxSnapshots: {
-            "USD/BRL": { source: "PTAX", buy: 5.1, sell: 5.2 },
-          },
-        },
-      });
-      expect(symbolRepo.upsertSymbol).toHaveBeenCalledWith({
-        ticker: "MSFT",
-        name: "Microsoft Corporation",
-        exchange: "NASDAQ",
-      });
-      expect(cache.revalidatePath).toHaveBeenCalledWith("/accounts/acc-new");
-      expect(cache.revalidatePath).toHaveBeenCalledWith("/accounts/acc-old");
-    });
+      ),
+    ).rejects.toThrow("redirect:/accounts/acc-2");
 
-    it("returns an error when transaction is not found", async () => {
-      vi.mocked(txRepo.findTransactionById).mockResolvedValue(null);
-
-      const result = await updateTransactionAction("tx-missing", {}, new FormData());
-
-      expect(result).toEqual({ error: "Transaction not found" });
-      expect(txRepo.updateTransaction).not.toHaveBeenCalled();
-      expect(cache.revalidatePath).not.toHaveBeenCalled();
-    });
+    expect(updateTransaction).toHaveBeenCalledExactlyOnceWith(
+      "tx-1",
+      expect.objectContaining({
+        accountId: "acc-2",
+        symbol: "MSFT",
+        date: new Date("2024-04-01"),
+        fee: 1.5,
+        fxSnapshots: SNAPSHOT,
+      }),
+    );
+    expect(getPtaxSnapshot).toHaveBeenCalledWith("USD", new Date("2024-04-01"));
+    expect(saveSymbol).toHaveBeenCalledWith(
+      expect.objectContaining({ ticker: "MSFT", instrumentProvider: "YAHOO" }),
+    );
+    expect(revalidatePath).toHaveBeenCalledWith("/accounts/acc-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/accounts/acc-2");
   });
 
-  describe("deleteTransactionAction", () => {
-    it("deletes transaction and redirects", async () => {
-      vi.mocked(txRepo.findTransactionById).mockResolvedValue(
-        {
-          id: "tx-1",
-          accountId: "acc-1",
-          account: { id: "acc-1", name: "TFSA", currency: "CAD" },
-        } as any,
-      );
-      try {
-        await deleteTransactionAction("tx-1");
-        expect.unreachable("Should have thrown redirect");
-      } catch (e) {
-        expect(e).toBeInstanceOf(RedirectError);
-        expect((e as Error).message).toBe("/accounts/acc-1");
-      }
-      expect(txRepo.deleteTransaction).toHaveBeenCalledWith("tx-1", "acc-1");
-      expect(cache.revalidatePath).toHaveBeenCalledWith("/accounts/acc-1");
+  it("keeps the snapshot and isDrip when neither date nor currency changed", async () => {
+    await expect(
+      updateTransactionAction(
+        "tx-1",
+        {},
+        form({ ...equityFields, accountId: "acc-2" }),
+      ),
+    ).rejects.toThrow("redirect:");
+
+    expect(getPtaxSnapshot).not.toHaveBeenCalled();
+    expect(updatedData()).not.toHaveProperty("fxSnapshots");
+    expect(updatedData()).not.toHaveProperty("isDrip");
+  });
+
+  it("clears a stale snapshot when no new one can be determined", async () => {
+    vi.mocked(getPtaxSnapshot).mockResolvedValue(null);
+    await expect(
+      updateTransactionAction(
+        "tx-1",
+        {},
+        form({ ...equityFields, accountId: "acc-brl" }),
+      ),
+    ).rejects.toThrow("redirect:");
+
+    expect(getPtaxSnapshot).toHaveBeenCalledWith("BRL", stored.date);
+    expect(updatedData()).toHaveProperty("fxSnapshots", null);
+  });
+
+  it("returns an error when the transaction is not found", async () => {
+    vi.mocked(findTransactionById).mockResolvedValue(null);
+    expect(await updateTransactionAction("missing", {}, form({}))).toEqual({
+      error: "Transaction not found",
     });
+    expect(updateTransaction).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("Tesouro transaction actions", () => {
+  it("stores the bond under its ticker and keeps the published name", async () => {
+    await expect(
+      createTesouroTransactionAction(
+        "acc-brl",
+        {},
+        form({ ...bondFields, purchaseRate: "" }),
+      ),
+    ).rejects.toThrow("redirect:/accounts/acc-brl");
+
+    expect(createTransactions).toHaveBeenCalledWith([
+      expect.objectContaining({
+        symbol: "TESOURO_IPCA+_2029",
+        instrumentType: "BOND",
+        instrumentProvider: "TESOURO",
+        purchaseRate: null,
+        fee: 0,
+      }),
+    ]);
+    expect(saveSymbol).toHaveBeenCalledWith({
+      ticker: "TESOURO_IPCA+_2029",
+      name: "Tesouro IPCA+ 2029",
+      exchange: "Tesouro Direto",
+      instrumentType: "BOND",
+      instrumentProvider: "TESOURO",
+    });
+    expect(fetchSymbolInfo).not.toHaveBeenCalled();
+  });
+
+  it("does not reset fields that an update omits", async () => {
+    await expect(
+      updateTesouroTransactionAction("tx-1", {}, form({ quantity: "2" })),
+    ).rejects.toThrow("redirect:");
+    expect(updatedData()).toEqual({ quantity: 2, accountId: "acc-1" });
+  });
+
+  it("stores the contracted rate as a number", async () => {
+    await expect(
+      updateTesouroTransactionAction("tx-1", {}, form({ purchaseRate: "6.12" })),
+    ).rejects.toThrow("redirect:");
+    expect(updatedData()).toHaveProperty("purchaseRate", 6.12);
+  });
+});
+
+describe("deleteTransactionAction", () => {
+  it("deletes the transaction and returns to its account", async () => {
+    await expect(deleteTransactionAction("tx-1")).rejects.toThrow(
+      "redirect:/accounts/acc-1",
+    );
+    expect(deleteTransaction).toHaveBeenCalledWith("tx-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/accounts/acc-1");
+  });
+
+  it("returns an error when the transaction is not found", async () => {
+    vi.mocked(findTransactionById).mockResolvedValue(null);
+    expect(await deleteTransactionAction("missing")).toEqual({
+      error: "Transaction not found",
+    });
+    expect(deleteTransaction).not.toHaveBeenCalled();
   });
 });

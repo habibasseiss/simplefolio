@@ -1,45 +1,31 @@
-"use client"
+"use client";
 
-import { importAllDividendsAction } from "@/actions/dividend.actions"
-import { Button } from "@/components/ui/button"
-import { DownloadIcon } from "lucide-react"
-import { useRouter } from "next/navigation"
-import { useTransition } from "react"
-import { toast } from "sonner"
+import { DownloadIcon } from "lucide-react";
+import { toast } from "sonner";
+import { importAllDividendsAction } from "@/actions/sync.actions";
+import { SyncButton, toastImportedDividends } from "@/components/sync-button";
 
-export function ImportAllDividendsButton({ overwrite = false }: { overwrite?: boolean }) {
-  const [isPending, startTransition] = useTransition()
-  const router = useRouter()
-
-  function handleClick() {
-    startTransition(async () => {
-      const result = await importAllDividendsAction(overwrite)
-      const hasInserts = result.inserted > 0
-      const hasErrors = result.errors.length > 0
-
-      if (hasInserts) {
-        toast.success(
-          `Imported ${result.inserted} dividend transaction${result.inserted !== 1 ? "s" : ""}` +
-          (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
-        )
-        router.refresh()
-      }
-
-      if (hasErrors) {
-        const failed = result.errors.map((e) => e.symbol).join(", ")
-        toast.warning(`Could not fetch dividends for: ${failed}`)
-      }
-
-      if (!hasInserts && !hasErrors) {
-        toast.info("No new dividends found")
-      }
-    })
+async function run() {
+  const { inserted, skipped, errors } = await importAllDividendsAction();
+  if (inserted > 0 || errors.length === 0) {
+    toastImportedDividends(inserted, skipped);
   }
+  if (errors.length > 0) {
+    const failed = errors.map(({ symbol }) => symbol).join(", ");
+    toast.warning(`Could not import dividends for: ${failed}`, {
+      description: [...new Set(errors.map(({ error }) => error))].join(" "),
+    });
+  }
+}
 
+export function ImportAllDividendsButton() {
   return (
-    <Button variant="outline" onClick={handleClick} disabled={isPending}>
-      <DownloadIcon />
-      {isPending ? "Importing…" : "Get Dividends"}
-    </Button>
-  )
+    <SyncButton
+      label="Get Dividends"
+      pendingLabel="Importing…"
+      failureTitle="Dividend import failed"
+      icon={() => <DownloadIcon />}
+      run={run}
+    />
+  );
 }
