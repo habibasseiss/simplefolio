@@ -1,13 +1,13 @@
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Card } from "@/components/ui/card"
-import { splitSymbolsByPosition } from "@/lib/holdings"
-import { findSymbolsByTickers } from "@/repositories/symbol.repository"
+import { splitSymbolsByPosition } from "@/domain/portfolio/holdings"
+import { findSymbolsByTickers } from "@/data/symbols"
 import {
   findAllSymbols,
   findAllTransactionsForUser,
-} from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+} from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import {
   ArrowRightIcon,
   LandmarkIcon,
@@ -17,7 +17,7 @@ import {
 import Link from "next/link"
 
 export default async function HoldingsPage() {
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
   const [symbols, transactions] = await Promise.all([
     findAllSymbols(userId),
     findAllTransactionsForUser(userId),

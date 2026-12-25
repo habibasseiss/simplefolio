@@ -1,5 +1,5 @@
-import * as accountRepo from "@/repositories/account.repository";
-import * as userRepo from "@/repositories/user.repository";
+import * as accountRepo from "@/data/accounts";
+import * as userRepo from "@/data/user";
 import * as cache from "next/cache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,14 +8,14 @@ import {
   updateAccountAction,
 } from "../account.actions";
 
-vi.mock("@/repositories/account.repository", () => ({
+vi.mock("@/data/accounts", () => ({
   createAccount: vi.fn(),
   updateAccount: vi.fn(),
   deleteAccount: vi.fn(),
 }));
 
-vi.mock("@/repositories/user.repository", () => ({
-  getDefaultUserId: vi.fn(),
+vi.mock("@/data/user", () => ({
+  getCurrentUserId: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({
@@ -33,7 +33,7 @@ vi.mock("next/navigation", () => ({
 describe("Account Actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("user-1");
+    vi.mocked(userRepo.getCurrentUserId).mockReturnValue("user-1");
   });
 
   describe("createAccountAction", () => {

@@ -4,13 +4,13 @@ import { Page } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { findAccountsByUserId } from "@/repositories/account.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { findAccountsByUserId } from "@/data/accounts"
+import { getCurrentUserId } from "@/data/user"
 import { PencilIcon, PlusIcon, WalletIcon } from "lucide-react"
 import Link from "next/link"
 
 export default async function AccountsPage() {
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
   const accounts = await findAccountsByUserId(userId)
 
   return (

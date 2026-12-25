@@ -8,8 +8,8 @@ import {
   createAccount,
   deleteAccount,
   updateAccount,
-} from "@/repositories/account.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/accounts";
+import { getCurrentUserId } from "@/data/user";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -29,7 +29,7 @@ export async function createAccountAction(
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const account = await createAccount(userId, parsed.data);
 
   revalidatePath("/accounts");
@@ -48,7 +48,7 @@ export async function updateAccountAction(
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   await updateAccount(id, userId, parsed.data);
 
   revalidatePath("/accounts");
@@ -57,7 +57,7 @@ export async function updateAccountAction(
 }
 
 export async function deleteAccountAction(id: string): Promise<ActionResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   await deleteAccount(id, userId);
 
   revalidatePath("/accounts");

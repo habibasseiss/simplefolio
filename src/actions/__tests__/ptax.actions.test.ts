@@ -1,15 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { prisma } from "@/lib/prisma";
-import * as ptaxLib from "@/lib/ptax";
-import * as fxRepo from "@/repositories/fx-rate-history.repository";
-import * as userRepo from "@/repositories/user.repository";
+import { prisma } from "@/data/prisma";
+import * as ptaxLib from "@/integrations/ptax";
+import * as fxRepo from "@/data/fx-rates";
+import * as userRepo from "@/data/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   backfillPtaxSnapshotsAction,
   syncPtaxRatesAction,
 } from "../ptax.actions";
 
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/data/prisma", () => ({
   prisma: {
     transaction: {
       findMany: vi.fn(),
@@ -21,14 +21,14 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/repositories/user.repository");
-vi.mock("@/repositories/fx-rate-history.repository");
-vi.mock("@/lib/ptax");
+vi.mock("@/data/user");
+vi.mock("@/data/fx-rates");
+vi.mock("@/integrations/ptax");
 
 describe("ptax.actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("user-1");
+    vi.mocked(userRepo.getCurrentUserId).mockReturnValue("user-1");
   });
 
   // ---------------------------------------------------------------------------

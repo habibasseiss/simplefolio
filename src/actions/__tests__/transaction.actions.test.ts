@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import * as finance from "@/lib/finance";
-import * as accountRepo from "@/repositories/account.repository";
-import * as symbolRepo from "@/repositories/symbol.repository";
-import * as txRepo from "@/repositories/transaction.repository";
-import * as userRepo from "@/repositories/user.repository";
+import * as finance from "@/integrations/finance";
+import * as accountRepo from "@/data/accounts";
+import * as symbolRepo from "@/data/symbols";
+import * as txRepo from "@/data/transactions";
+import * as userRepo from "@/data/user";
 import * as cache from "next/cache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,16 +12,16 @@ import {
   updateTransactionAction,
 } from "../transaction.actions";
 import * as ptaxActions from "@/actions/ptax.actions";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/data/prisma";
 
-vi.mock("@/repositories/account.repository");
-vi.mock("@/repositories/symbol.repository");
-vi.mock("@/repositories/transaction.repository");
-vi.mock("@/repositories/user.repository");
-vi.mock("@/lib/finance");
+vi.mock("@/data/accounts");
+vi.mock("@/data/symbols");
+vi.mock("@/data/transactions");
+vi.mock("@/data/user");
+vi.mock("@/integrations/finance");
 vi.mock("next/cache");
 vi.mock("@/actions/ptax.actions");
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/data/prisma", () => ({
   prisma: { transaction: { update: vi.fn() } },
 }));
 
@@ -35,7 +35,7 @@ vi.mock("next/navigation", () => ({
 describe("Transaction Actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("user-1");
+    vi.mocked(userRepo.getCurrentUserId).mockReturnValue("user-1");
     vi.mocked(accountRepo.findAccountById).mockResolvedValue({
       id: "acc-1",
       name: "TFSA",

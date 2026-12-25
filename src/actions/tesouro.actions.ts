@@ -7,20 +7,20 @@ import {
   updateTesouroTransactionSchema,
 } from "@/domain/tesouro/tesouro.schema";
 import { getProvider } from "@/lib/providers";
-import { findAccountById } from "@/repositories/account.repository";
+import { findAccountById } from "@/data/accounts";
 import {
   findLatestPriceDate,
   upsertPriceHistory,
-} from "@/repositories/price-history.repository";
-import { upsertSymbol } from "@/repositories/symbol.repository";
+} from "@/data/prices";
+import { upsertSymbol } from "@/data/symbols";
 import {
   createTransaction,
   deleteTransaction,
   findAllSymbols,
   findTransactionById,
   updateTransaction,
-} from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -59,7 +59,7 @@ export async function createTesouroTransactionAction(
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   await assertAccountOwnership(targetAccountId, userId);
 
   const { bondName, ...rest } = parsed.data;
@@ -94,7 +94,7 @@ export async function updateTesouroTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const existing = await findTransactionById(txId, userId);
   if (!existing) return { error: "Transaction not found" };
   const originalAccountId = existing.accountId;
@@ -142,7 +142,7 @@ export async function updateTesouroTransactionAction(
 export async function deleteTesouroTransactionAction(
   txId: string,
 ): Promise<ActionResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const existing = await findTransactionById(txId, userId);
   if (!existing) return { error: "Transaction not found" };
   const accountId = existing.accountId;
@@ -162,7 +162,7 @@ export async function deleteTesouroTransactionAction(
  * the resulting weekly candles.
  */
 export async function syncTesouroPriceHistoryAction(): Promise<SyncTesouroResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const allSymbols = await findAllSymbols(userId);
 
   const bondSymbols = allSymbols.filter(
@@ -180,7 +180,7 @@ export async function syncTesouroPriceHistoryAction(): Promise<SyncTesouroResult
 
   // Determine fromDate for each symbol: latest stored price date (incremental) or
   // earliest BUY transaction date (first-time sync)
-  const { prisma } = await import("@/lib/prisma");
+  const { prisma } = await import("@/data/prisma");
   const earliestDateRows = await prisma.transaction.groupBy({
     by: ["symbol"],
     where: {

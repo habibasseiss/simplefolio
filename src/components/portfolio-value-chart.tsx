@@ -27,7 +27,7 @@ import {
   ToggleGroupItem,
 } from "@/components/ui/toggle-group"
 import { getCurrencyLocale } from "@/lib/format"
-import type { ChartPoint } from "@/lib/portfolio"
+import type { ChartPoint } from "@/domain/portfolio/chart"
 import * as React from "react"
 
 const chartConfig = {

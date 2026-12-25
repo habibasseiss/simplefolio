@@ -14,11 +14,11 @@ import {
 } from "@/components/ui/table"
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
 import { formatCurrency, formatDate } from '@/lib/format'
-import { computeAccountChart } from "@/lib/portfolio"
-import { findAccountById } from "@/repositories/account.repository"
-import { findPriceHistory } from "@/repositories/price-history.repository"
-import { findTransactionsByAccountId } from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { computeAccountChart } from "@/domain/portfolio/chart"
+import { findAccountById } from "@/data/accounts"
+import { findPriceHistory } from "@/data/prices"
+import { findTransactionsByAccountId } from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import {
   DollarSignIcon,
   MinusIcon,
@@ -44,7 +44,7 @@ export default async function AccountDetailPage({
 }) {
   const { id } = await params
   const { types: rawTypes, category: rawCategory } = await searchParams
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
 
   const activeTypes = rawTypes
     ? (rawTypes.split(",").filter((t): t is TxType => (VALID_TYPES as readonly string[]).includes(t)))

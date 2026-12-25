@@ -127,7 +127,8 @@ export const PriceHistoryScalarFieldEnum = {
   instrumentProvider: 'instrumentProvider',
   date: 'date',
   close: 'close',
-  currency: 'currency'
+  currency: 'currency',
+  dividendAdjusted: 'dividendAdjusted'
 } as const
 
 export type PriceHistoryScalarFieldEnum = (typeof PriceHistoryScalarFieldEnum)[keyof typeof PriceHistoryScalarFieldEnum]

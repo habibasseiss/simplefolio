@@ -4,14 +4,14 @@ import {
   type CreateTransactionInput,
   createTransactionSchema,
 } from "@/domain/transaction/transaction.schema";
-import { getFinanceProvider } from "@/lib/finance";
+import { getFinanceProvider } from "@/integrations/finance";
 import {
   createAccount,
   findAccountByName,
-} from "@/repositories/account.repository";
-import { ensureSymbol, upsertSymbol } from "@/repositories/symbol.repository";
-import { createTransaction } from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/accounts";
+import { ensureSymbol, upsertSymbol } from "@/data/symbols";
+import { createTransaction } from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 
 export type RowResult =
   | {
@@ -57,7 +57,7 @@ function parseCSV(csv: string): { headers: string[]; rows: string[][] } {
 export async function batchImportAction(
   csv: string,
 ): Promise<BatchImportResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const { headers, rows } = parseCSV(csv);
 
   // Validate headers

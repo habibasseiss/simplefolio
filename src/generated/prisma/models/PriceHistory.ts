@@ -41,6 +41,7 @@ export type PriceHistoryMinAggregateOutputType = {
   date: Date | null
   close: number | null
   currency: string | null
+  dividendAdjusted: boolean | null
 }
 
 export type PriceHistoryMaxAggregateOutputType = {
@@ -50,6 +51,7 @@ export type PriceHistoryMaxAggregateOutputType = {
   date: Date | null
   close: number | null
   currency: string | null
+  dividendAdjusted: boolean | null
 }
 
 export type PriceHistoryCountAggregateOutputType = {
@@ -59,6 +61,7 @@ export type PriceHistoryCountAggregateOutputType = {
   date: number
   close: number
   currency: number
+  dividendAdjusted: number
   _all: number
 }
 
@@ -78,6 +81,7 @@ export type PriceHistoryMinAggregateInputType = {
   date?: true
   close?: true
   currency?: true
+  dividendAdjusted?: true
 }
 
 export type PriceHistoryMaxAggregateInputType = {
@@ -87,6 +91,7 @@ export type PriceHistoryMaxAggregateInputType = {
   date?: true
   close?: true
   currency?: true
+  dividendAdjusted?: true
 }
 
 export type PriceHistoryCountAggregateInputType = {
@@ -96,6 +101,7 @@ export type PriceHistoryCountAggregateInputType = {
   date?: true
   close?: true
   currency?: true
+  dividendAdjusted?: true
   _all?: true
 }
 
@@ -192,6 +198,7 @@ export type PriceHistoryGroupByOutputType = {
   date: Date
   close: number
   currency: string
+  dividendAdjusted: boolean
   _count: PriceHistoryCountAggregateOutputType | null
   _avg: PriceHistoryAvgAggregateOutputType | null
   _sum: PriceHistorySumAggregateOutputType | null
@@ -224,6 +231,7 @@ export type PriceHistoryWhereInput = {
   date?: Prisma.DateTimeFilter<"PriceHistory"> | Date | string
   close?: Prisma.FloatFilter<"PriceHistory"> | number
   currency?: Prisma.StringFilter<"PriceHistory"> | string
+  dividendAdjusted?: Prisma.BoolFilter<"PriceHistory"> | boolean
 }
 
 export type PriceHistoryOrderByWithRelationInput = {
@@ -233,6 +241,7 @@ export type PriceHistoryOrderByWithRelationInput = {
   date?: Prisma.SortOrder
   close?: Prisma.SortOrder
   currency?: Prisma.SortOrder
+  dividendAdjusted?: Prisma.SortOrder
 }
 
 export type PriceHistoryWhereUniqueInput = Prisma.AtLeast<{
@@ -246,6 +255,7 @@ export type PriceHistoryWhereUniqueInput = Prisma.AtLeast<{
   date?: Prisma.DateTimeFilter<"PriceHistory"> | Date | string
   close?: Prisma.FloatFilter<"PriceHistory"> | number
   currency?: Prisma.StringFilter<"PriceHistory"> | string
+  dividendAdjusted?: Prisma.BoolFilter<"PriceHistory"> | boolean
 }, "id" | "symbol_instrumentProvider_date">
 
 export type PriceHistoryOrderByWithAggregationInput = {
@@ -255,6 +265,7 @@ export type PriceHistoryOrderByWithAggregationInput = {
   date?: Prisma.SortOrder
   close?: Prisma.SortOrder
   currency?: Prisma.SortOrder
+  dividendAdjusted?: Prisma.SortOrder
   _count?: Prisma.PriceHistoryCountOrderByAggregateInput
   _avg?: Prisma.PriceHistoryAvgOrderByAggregateInput
   _max?: Prisma.PriceHistoryMaxOrderByAggregateInput
@@ -272,6 +283,7 @@ export type PriceHistoryScalarWhereWithAggregatesInput = {
   date?: Prisma.DateTimeWithAggregatesFilter<"PriceHistory"> | Date | string
   close?: Prisma.FloatWithAggregatesFilter<"PriceHistory"> | number
   currency?: Prisma.StringWithAggregatesFilter<"PriceHistory"> | string
+  dividendAdjusted?: Prisma.BoolWithAggregatesFilter<"PriceHistory"> | boolean
 }
 
 export type PriceHistoryCreateInput = {
@@ -281,6 +293,7 @@ export type PriceHistoryCreateInput = {
   date: Date | string
   close: number
   currency: string
+  dividendAdjusted?: boolean
 }
 
 export type PriceHistoryUncheckedCreateInput = {
@@ -290,6 +303,7 @@ export type PriceHistoryUncheckedCreateInput = {
   date: Date | string
   close: number
   currency: string
+  dividendAdjusted?: boolean
 }
 
 export type PriceHistoryUpdateInput = {
@@ -299,6 +313,7 @@ export type PriceHistoryUpdateInput = {
   date?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   close?: Prisma.FloatFieldUpdateOperationsInput | number
   currency?: Prisma.StringFieldUpdateOperationsInput | string
+  dividendAdjusted?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type PriceHistoryUncheckedUpdateInput = {
@@ -308,6 +323,7 @@ export type PriceHistoryUncheckedUpdateInput = {
   date?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   close?: Prisma.FloatFieldUpdateOperationsInput | number
   currency?: Prisma.StringFieldUpdateOperationsInput | string
+  dividendAdjusted?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type PriceHistoryCreateManyInput = {
@@ -317,6 +333,7 @@ export type PriceHistoryCreateManyInput = {
   date: Date | string
   close: number
   currency: string
+  dividendAdjusted?: boolean
 }
 
 export type PriceHistoryUpdateManyMutationInput = {
@@ -326,6 +343,7 @@ export type PriceHistoryUpdateManyMutationInput = {
   date?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   close?: Prisma.FloatFieldUpdateOperationsInput | number
   currency?: Prisma.StringFieldUpdateOperationsInput | string
+  dividendAdjusted?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type PriceHistoryUncheckedUpdateManyInput = {
@@ -335,6 +353,7 @@ export type PriceHistoryUncheckedUpdateManyInput = {
   date?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   close?: Prisma.FloatFieldUpdateOperationsInput | number
   currency?: Prisma.StringFieldUpdateOperationsInput | string
+  dividendAdjusted?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type PriceHistorySymbolInstrumentProviderDateCompoundUniqueInput = {
@@ -350,6 +369,7 @@ export type PriceHistoryCountOrderByAggregateInput = {
   date?: Prisma.SortOrder
   close?: Prisma.SortOrder
   currency?: Prisma.SortOrder
+  dividendAdjusted?: Prisma.SortOrder
 }
 
 export type PriceHistoryAvgOrderByAggregateInput = {
@@ -363,6 +383,7 @@ export type PriceHistoryMaxOrderByAggregateInput = {
   date?: Prisma.SortOrder
   close?: Prisma.SortOrder
   currency?: Prisma.SortOrder
+  dividendAdjusted?: Prisma.SortOrder
 }
 
 export type PriceHistoryMinOrderByAggregateInput = {
@@ -372,6 +393,7 @@ export type PriceHistoryMinOrderByAggregateInput = {
   date?: Prisma.SortOrder
   close?: Prisma.SortOrder
   currency?: Prisma.SortOrder
+  dividendAdjusted?: Prisma.SortOrder
 }
 
 export type PriceHistorySumOrderByAggregateInput = {
@@ -387,6 +409,7 @@ export type PriceHistorySelect<ExtArgs extends runtime.Types.Extensions.Internal
   date?: boolean
   close?: boolean
   currency?: boolean
+  dividendAdjusted?: boolean
 }, ExtArgs["result"]["priceHistory"]>
 
 export type PriceHistorySelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -396,6 +419,7 @@ export type PriceHistorySelectCreateManyAndReturn<ExtArgs extends runtime.Types.
   date?: boolean
   close?: boolean
   currency?: boolean
+  dividendAdjusted?: boolean
 }, ExtArgs["result"]["priceHistory"]>
 
 export type PriceHistorySelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -405,6 +429,7 @@ export type PriceHistorySelectUpdateManyAndReturn<ExtArgs extends runtime.Types.
   date?: boolean
   close?: boolean
   currency?: boolean
+  dividendAdjusted?: boolean
 }, ExtArgs["result"]["priceHistory"]>
 
 export type PriceHistorySelectScalar = {
@@ -414,9 +439,10 @@ export type PriceHistorySelectScalar = {
   date?: boolean
   close?: boolean
   currency?: boolean
+  dividendAdjusted?: boolean
 }
 
-export type PriceHistoryOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "symbol" | "instrumentProvider" | "date" | "close" | "currency", ExtArgs["result"]["priceHistory"]>
+export type PriceHistoryOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "symbol" | "instrumentProvider" | "date" | "close" | "currency" | "dividendAdjusted", ExtArgs["result"]["priceHistory"]>
 
 export type $PriceHistoryPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "PriceHistory"
@@ -428,6 +454,7 @@ export type $PriceHistoryPayload<ExtArgs extends runtime.Types.Extensions.Intern
     date: Date
     close: number
     currency: string
+    dividendAdjusted: boolean
   }, ExtArgs["result"]["priceHistory"]>
   composites: {}
 }
@@ -857,6 +884,7 @@ export interface PriceHistoryFieldRefs {
   readonly date: Prisma.FieldRef<"PriceHistory", 'DateTime'>
   readonly close: Prisma.FieldRef<"PriceHistory", 'Float'>
   readonly currency: Prisma.FieldRef<"PriceHistory", 'String'>
+  readonly dividendAdjusted: Prisma.FieldRef<"PriceHistory", 'Boolean'>
 }
     
 

@@ -1,13 +1,13 @@
 "use server";
 
-import { getFinanceProvider } from "@/lib/finance";
+import { getFinanceProvider } from "@/integrations/finance";
 import { getAllProviders } from "@/lib/providers";
 import {
   findLatestPriceDate,
   upsertPriceHistory,
-} from "@/repositories/price-history.repository";
-import { findAllSymbols } from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/prices";
+import { findAllSymbols } from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 
 export interface SyncPriceHistoryResult {
   synced: number;
@@ -56,7 +56,7 @@ export async function syncSymbolPriceHistoryAction(
  * Syncs price history for every EQUITY symbol (Yahoo Finance).
  */
 async function syncEquityPriceHistoryAction(): Promise<SyncPriceHistoryResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const allSymbols = await findAllSymbols(userId);
   const equitySymbols = allSymbols.filter(
     (s) => s.instrumentProvider === "YAHOO",
@@ -66,7 +66,7 @@ async function syncEquityPriceHistoryAction(): Promise<SyncPriceHistoryResult> {
     return { synced: 0, errors: [] };
   }
 
-  const { prisma } = await import("@/lib/prisma");
+  const { prisma } = await import("@/data/prisma");
   const earliestBySymbol = await prisma.transaction.groupBy({
     by: ["symbol"],
     where: {
@@ -101,7 +101,7 @@ async function syncEquityPriceHistoryAction(): Promise<SyncPriceHistoryResult> {
  * Each registered DataProvider handles its own symbol set.
  */
 async function syncBondPriceHistoryAction(): Promise<SyncPriceHistoryResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const allSymbols = await findAllSymbols(userId);
 
   const bondProviders = getAllProviders().filter(
@@ -117,7 +117,7 @@ async function syncBondPriceHistoryAction(): Promise<SyncPriceHistoryResult> {
       (s) => s.instrumentProvider === provider.id,
     );
 
-    const { prisma } = await import("@/lib/prisma");
+    const { prisma } = await import("@/data/prisma");
     const earliestDateRows = await prisma.transaction.groupBy({
       by: ["symbol"],
       where: {

@@ -1,5 +1,5 @@
-import { findAllTransactionsForUser } from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+import { findAllTransactionsForUser } from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 
 const HEADER =
   "type,symbol,instrument_type,instrument_provider,purchase_rate,date,quantity,currency,unitprice,fee,nratax,account,reinvestdividends,isdrip";
@@ -16,7 +16,7 @@ function formatDate(date: Date): string {
 }
 
 export async function GET() {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const transactions = await findAllTransactionsForUser(userId);
 
   const rows = transactions.map((tx) =>

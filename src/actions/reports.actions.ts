@@ -1,8 +1,8 @@
 "use server";
 
 import type { FxSnapshots } from "@/domain/transaction/fx-snapshots.types";
-import { prisma } from "@/lib/prisma";
-import { getDefaultUserId } from "@/repositories/user.repository";
+import { prisma } from "@/data/prisma";
+import { getCurrentUserId } from "@/data/user";
 
 export interface AssetSummary {
   symbol: string;
@@ -66,7 +66,7 @@ function getPtaxRateFromSnapshot(
 }
 
 export async function getReportsData(baseYear: number): Promise<ReportsData> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
 
   // Fetch all transactions up to the end of the base year
   const endOfYear = new Date(Date.UTC(baseYear, 11, 31, 23, 59, 59, 999));

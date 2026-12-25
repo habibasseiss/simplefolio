@@ -1,4 +1,4 @@
-import { fetchTesouroBonds } from "@/lib/tesouro";
+import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 import { NextResponse } from "next/server";
 
 /**

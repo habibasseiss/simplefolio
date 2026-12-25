@@ -1,17 +1,34 @@
-import { defineConfig } from 'vitest/config'
-import react from '@vitejs/plugin-react'
-import { resolve } from 'path'
+import react from "@vitejs/plugin-react";
+import { resolve } from "path";
+import { defineConfig } from "vitest/config";
 
+const alias = { "@": resolve(__dirname, "./src") };
+
+/** Only component tests pay for a browser environment; logic runs in Node. */
 export default defineConfig({
-  plugins: [react()],
   test: {
-    environment: 'jsdom',
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
-    exclude: ['src/**/*.integration.test.ts'],
-    setupFiles: ['./vitest.setup.ts'],
-    globals: true,
-    alias: {
-      '@': resolve(__dirname, './src'),
-    },
+    projects: [
+      {
+        resolve: { alias },
+        test: {
+          name: "logic",
+          environment: "node",
+          globals: true,
+          include: ["src/**/*.test.ts"],
+          exclude: ["src/**/*.integration.test.ts"],
+        },
+      },
+      {
+        plugins: [react()],
+        resolve: { alias },
+        test: {
+          name: "components",
+          environment: "jsdom",
+          globals: true,
+          include: ["src/**/*.test.tsx"],
+          setupFiles: ["./vitest.setup.ts"],
+        },
+      },
+    ],
   },
-})
+});

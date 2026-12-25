@@ -1,9 +1,9 @@
 "use server";
 
-import { getFinanceProvider } from "@/lib/finance";
-import { prisma } from "@/lib/prisma";
-import { findAllSymbols } from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+import { getFinanceProvider } from "@/integrations/finance";
+import { prisma } from "@/data/prisma";
+import { findAllSymbols } from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 
 export interface ImportDividendsResult {
   inserted: number;
@@ -15,7 +15,7 @@ export async function importDividendsAction(
   symbol: string,
   overwrite = false,
 ): Promise<ImportDividendsResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
 
   // When not overwriting, find the latest stored dividend date so we only fetch
   // new dividends from the provider rather than the full history since 2000.
@@ -222,7 +222,7 @@ export interface ImportAllDividendsResult {
 export async function importAllDividendsAction(
   overwrite = false,
 ): Promise<ImportAllDividendsResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const allSymbols = await findAllSymbols(userId);
   const symbols = allSymbols.filter((s) => s.instrumentType === "EQUITY");
 

@@ -2,15 +2,15 @@
 
 import { buildFxSnapshot } from "@/domain/transaction/fx-snapshots.types";
 import { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
-import { getPtaxRate, getPtaxRatePeriod, type PtaxRate } from "@/lib/ptax";
+import { prisma } from "@/data/prisma";
+import { getPtaxRate, getPtaxRatePeriod, type PtaxRate } from "@/integrations/ptax";
 import {
   findFxRatesByDates,
   findMissingFxDates,
   upsertFxRate,
   upsertFxRates,
-} from "@/repositories/fx-rate-history.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/fx-rates";
+import { getCurrentUserId } from "@/data/user";
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -71,7 +71,7 @@ export interface SyncPtaxResult {
  * call multiple times, will only download what is missing.
  */
 export async function syncPtaxRatesAction(): Promise<SyncPtaxResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
 
   // 1. Gather all (date, currency) pairs we need from existing transactions
   const rows = await prisma.transaction.findMany({
@@ -176,7 +176,7 @@ export interface BackfillResult {
  * Transactions on weekends/holidays will remain null (no BCB rate available).
  */
 export async function backfillPtaxSnapshotsAction(): Promise<BackfillResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
 
   const transactions = await prisma.transaction.findMany({
     where: {

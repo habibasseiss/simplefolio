@@ -22,13 +22,13 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
-import { getFinanceProvider } from "@/lib/finance"
+import { getFinanceProvider } from "@/integrations/finance"
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format"
-import { computeSymbolChart } from "@/lib/portfolio"
-import { findPriceHistory } from "@/repositories/price-history.repository"
-import { findSymbol } from "@/repositories/symbol.repository"
-import { findTransactionsBySymbol } from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { computeSymbolChart } from "@/domain/portfolio/chart"
+import { findPriceHistory } from "@/data/prices"
+import { findSymbol } from "@/data/symbols"
+import { findTransactionsBySymbol } from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -49,7 +49,7 @@ export default async function SymbolPage({
   const { ticker } = await params
   const { from, to, accounts } = await searchParams
   const symbol = decodeURIComponent(ticker).toUpperCase()
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
 
   const [allTransactions, symbolRecord] = await Promise.all([
     findTransactionsBySymbol(userId, symbol),

@@ -7,13 +7,13 @@ import { Page } from "@/components/page"
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
 import { classifyAllocationBuckets } from "@/domain/fire/fire.utils"
 import { DISPLAY_CURRENCIES, resolveDisplayCurrency } from "@/lib/display-currencies"
-import { getExchangeRate, getRatesTo } from "@/lib/fx"
-import { findPriceHistory } from "@/repositories/price-history.repository"
+import { getExchangeRate, getRatesTo } from "@/services/fx"
+import { findPriceHistory } from "@/data/prices"
 import {
   findAllSymbols,
   findAllTransactionsForUser,
-} from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+} from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 
 export default async function FirePage({
   searchParams,
@@ -22,7 +22,7 @@ export default async function FirePage({
 }) {
   const { currency: rawCurrency } = await searchParams
   const displayCurrency = resolveDisplayCurrency(rawCurrency)
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
 
   const [allTransactions, symbols] = await Promise.all([
     findAllTransactionsForUser(userId),

@@ -25,19 +25,19 @@ import {
 } from "@/components/ui/table"
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
 import { DISPLAY_CURRENCIES, resolveDisplayCurrency } from "@/lib/display-currencies"
-import { buildXirrCashFlows } from "@/lib/finance/cashflows"
-import { xirr } from "@/lib/finance/xirr"
+import { buildXirrCashFlows } from "@/domain/portfolio/cashflows"
+import { xirr } from "@/domain/portfolio/xirr"
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format"
-import { getExchangeRate, getRatesTo } from "@/lib/fx"
-import { buildMonthlyInvestmentData } from "@/lib/monthly-investments"
-import { computeOverallChart } from "@/lib/portfolio"
-import { findPriceHistory } from "@/repositories/price-history.repository"
-import { findSymbolsByTickers } from "@/repositories/symbol.repository"
+import { getExchangeRate, getRatesTo } from "@/services/fx"
+import { buildMonthlyInvestmentData } from "@/domain/portfolio/monthly-investments"
+import { computeOverallChart } from "@/domain/portfolio/chart"
+import { findPriceHistory } from "@/data/prices"
+import { findSymbolsByTickers } from "@/data/symbols"
 import {
   findAllSymbols,
   findAllTransactionsForUser,
-} from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+} from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -59,7 +59,7 @@ export default async function DashboardPage({
 
   const displayCurrency = resolveDisplayCurrency(rawCurrency)
 
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
 
   const [allTransactions, symbols] = await Promise.all([
     findAllTransactionsForUser(userId),

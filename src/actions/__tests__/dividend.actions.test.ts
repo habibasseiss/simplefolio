@@ -1,18 +1,18 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import * as finance from "@/lib/finance";
-import { prisma } from "@/lib/prisma";
-import * as txRepo from "@/repositories/transaction.repository";
-import * as userRepo from "@/repositories/user.repository";
+import * as finance from "@/integrations/finance";
+import { prisma } from "@/data/prisma";
+import * as txRepo from "@/data/transactions";
+import * as userRepo from "@/data/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   importAllDividendsAction,
   importDividendsAction,
 } from "../dividend.actions";
 
-vi.mock("@/repositories/transaction.repository");
-vi.mock("@/repositories/user.repository");
-vi.mock("@/lib/finance");
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/data/transactions");
+vi.mock("@/data/user");
+vi.mock("@/integrations/finance");
+vi.mock("@/data/prisma", () => ({
   prisma: {
     account: { findMany: vi.fn() },
     transaction: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
@@ -24,7 +24,7 @@ describe("Dividend Actions", () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("user-1");
+    vi.mocked(userRepo.getCurrentUserId).mockReturnValue("user-1");
   });
 
   describe("importDividendsAction", () => {

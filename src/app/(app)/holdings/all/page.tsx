@@ -11,11 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils"
 import { DISPLAY_CURRENCIES, resolveDisplayCurrency } from "@/lib/display-currencies"
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format"
-import { getExchangeRate, getRatesTo } from "@/lib/fx"
-import { computeOverallChart } from "@/lib/portfolio"
-import { findPriceHistory } from "@/repositories/price-history.repository"
-import { findAllSymbols, findAllTransactionsForUser } from "@/repositories/transaction.repository"
-import { getDefaultUserId } from "@/repositories/user.repository"
+import { getExchangeRate, getRatesTo } from "@/services/fx"
+import { computeOverallChart } from "@/domain/portfolio/chart"
+import { findPriceHistory } from "@/data/prices"
+import { findAllSymbols, findAllTransactionsForUser } from "@/data/transactions"
+import { getCurrentUserId } from "@/data/user"
 import { MinusIcon, PlusIcon, TrendingUpIcon } from "lucide-react"
 import Link from "next/link"
 import { Suspense } from "react"
@@ -40,7 +40,7 @@ export default async function AllHoldingsPage({
   const activeTypes = rawTypes
     ? rawTypes.split(",").filter((t: string): t is TxType => (VALID_TYPES as readonly string[]).includes(t))
     : null
-  const userId = await getDefaultUserId()
+  const userId = getCurrentUserId()
   const [allTransactions, symbols] = await Promise.all([
     findAllTransactionsForUser(userId),
     findAllSymbols(userId),

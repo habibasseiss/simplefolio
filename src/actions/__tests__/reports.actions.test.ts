@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { prisma } from "@/lib/prisma";
-import * as userRepo from "@/repositories/user.repository";
+import { prisma } from "@/data/prisma";
+import * as userRepo from "@/data/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getReportsData } from "../reports.actions";
 
-vi.mock("@/repositories/user.repository");
-vi.mock("@/lib/prisma", () => ({
+vi.mock("@/data/user");
+vi.mock("@/data/prisma", () => ({
   prisma: {
     transaction: { findMany: vi.fn() },
     fxRateHistory: { findFirst: vi.fn() },
@@ -15,7 +15,7 @@ vi.mock("@/lib/prisma", () => ({
 describe("getReportsData", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(userRepo.getDefaultUserId).mockResolvedValue("test-user-id");
+    vi.mocked(userRepo.getCurrentUserId).mockReturnValue("test-user-id");
   });
 
   it("calculates asset summary correctly from BUY transactions", async () => {

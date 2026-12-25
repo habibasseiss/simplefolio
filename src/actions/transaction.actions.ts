@@ -4,18 +4,18 @@ import {
   createTransactionSchema,
   updateTransactionSchema,
 } from "@/domain/transaction/transaction.schema";
-import { getFinanceProvider } from "@/lib/finance";
-import { findAccountById } from "@/repositories/account.repository";
-import { upsertSymbol } from "@/repositories/symbol.repository";
+import { getFinanceProvider } from "@/integrations/finance";
+import { findAccountById } from "@/data/accounts";
+import { upsertSymbol } from "@/data/symbols";
 import {
   createTransaction,
   deleteTransaction,
   findTransactionById,
   updateTransaction,
-} from "@/repositories/transaction.repository";
-import { getDefaultUserId } from "@/repositories/user.repository";
+} from "@/data/transactions";
+import { getCurrentUserId } from "@/data/user";
 import { buildPtaxSnapshotForTransaction } from "@/actions/ptax.actions";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "@/data/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -44,7 +44,7 @@ export async function createTransactionAction(
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const account = await findAccountById(targetAccountId, userId);
   if (!account) throw new Error("Account not found");
 
@@ -76,7 +76,7 @@ export async function updateTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const existing = await findTransactionById(txId, userId);
   if (!existing) return { error: "Transaction not found" };
   const originalAccountId = existing.accountId;
@@ -137,7 +137,7 @@ export async function updateTransactionAction(
 export async function deleteTransactionAction(
   txId: string,
 ): Promise<ActionResult> {
-  const userId = await getDefaultUserId();
+  const userId = getCurrentUserId();
   const existing = await findTransactionById(txId, userId);
   if (!existing) return { error: "Transaction not found" };
   const accountId = existing.accountId;
