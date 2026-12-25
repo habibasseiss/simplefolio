@@ -8,7 +8,7 @@ Let a coding agent that can reach the app understand the portfolio and its
 transactions, so it can answer the owner's questions and give guidance without
 querying the database. Its figures must match the dashboard.
 
-- **Goals:** two read-only JSON endpoints and a short guide for agents.
+- **Goals:** two read-only JSON endpoints and one short skill.
 - **Non-goals:** writing data, chat apps or MCP, tax report, price history.
 - **Failure would be:** a second version of the calculations, or a missing
   value or ignored filter that the agent mistakes for a fact.
@@ -63,12 +63,25 @@ account's currency.
 - There is no secret: the pages and CSV export are already open to anyone who
   can reach the app. Network access is the protection.
 
-## Guide for agents
+## Skill
 
-`docs/agent-api.md`, linked from the README, covers the address, filters,
-example requests and the meaning of the figures: average cost, dividends counted
-separately from price gains, weekly prices, and realized gains not being included
-in `unrealizedProfit`. It also tells the agent to mention any warnings.
+`skills/simplefolio/SKILL.md` is the only guide for agents; there is no separate
+API document. One file, no scripts. It contains:
+
+- **When to use it:** questions about the owner's holdings, trades, dividends,
+  allocation or returns.
+- **How to call it:** `curl` examples and filters. The address comes from
+  `SIMPLEFOLIO_URL`, or `http://localhost:3005` (the Docker Compose port).
+- **How to work:** start with the overview; request transactions only when
+  needed, with filters.
+- **What the figures mean:** average cost, dividends counted separately from
+  price gains, weekly prices, `null` as unknown, and realized gains not being
+  included in `unrealizedProfit`.
+- **How to answer:** mention warnings and stale prices, separate facts from
+  opinion, and never fall back to querying the database.
+
+The README explains how to link the folder into an agent's personal skills
+folder, so it works outside this repository.
 
 ## Tests
 
