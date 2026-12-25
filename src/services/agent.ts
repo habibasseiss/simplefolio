@@ -58,7 +58,7 @@ export interface AgentTransaction {
   quantity: number;
   unitPrice: number;
   fee: number;
-  /** Cash effect: a purchase includes its fee; the rest is net of fee and tax. */
+  /** Paid for a purchase, received for a sale (net of fee) or dividend (net of tax) */
   total: number;
   withholdingTaxPct: number | null;
   purchaseRate: number | null;

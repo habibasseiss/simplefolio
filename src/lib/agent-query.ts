@@ -19,8 +19,12 @@ export const portfolioQuerySchema = z.strictObject({
 
 export const transactionsQuerySchema = z
   .strictObject({
-    /** Stored symbols are uppercase. */
-    symbol: z.string().trim().min(1, "Must not be empty").toUpperCase().optional(),
+    /** Stored symbols are uppercase. Bonds contain `+`, a space in a URL. */
+    symbol: z
+      .string()
+      .regex(/^\S+$/, "Must not be empty or contain spaces; encode + as %2B")
+      .toUpperCase()
+      .optional(),
     account,
     type: z
       .string()

@@ -31,6 +31,18 @@ describe("transactions query", () => {
     });
   });
 
+  it("keeps an encoded plus sign, which bond symbols contain", () => {
+    expect(parse("symbol=TESOURO_IPCA%2B_2029")).toEqual({
+      data: { symbol: "TESOURO_IPCA+_2029" },
+    });
+  });
+
+  it("explains an unencoded plus sign instead of finding no trades", () => {
+    expect(parse("symbol=TESOURO_IPCA+_2029")).toEqual({
+      error: expect.stringContaining("%2B"),
+    });
+  });
+
   it.each([
     ["types=BUY", "types"],
     ["type=BUY&type=SELL", "type"],
