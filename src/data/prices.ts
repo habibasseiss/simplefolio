@@ -22,6 +22,7 @@ export async function findPrices(
 }
 
 export interface StoredPriceState {
+  earliestDate: Date;
   latestDate: Date;
   /** True while old dividend-adjusted closes are still stored. */
   needsReload: boolean;
@@ -35,6 +36,7 @@ export async function findStoredPriceStates(
     prisma.priceHistory.groupBy({
       by: ["symbol"],
       where: { instrumentProvider: provider },
+      _min: { date: true },
       _max: { date: true },
     }),
     prisma.priceHistory.groupBy({
@@ -47,6 +49,7 @@ export async function findStoredPriceStates(
     latest.map((row) => [
       row.symbol,
       {
+        earliestDate: row._min.date!,
         latestDate: row._max.date!,
         needsReload: adjustedSymbols.has(row.symbol),
       },

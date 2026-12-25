@@ -64,3 +64,20 @@ export async function savePtaxRates(
   });
   return count;
 }
+
+/** The stored PTAX rate for exactly this date. */
+export function findPtaxRate(
+  currency: string,
+  date: Date,
+): Promise<FxRate | null> {
+  return prisma.fxRateHistory.findUnique({
+    where: {
+      date_currency_source: {
+        date: toUtcMidnight(date),
+        currency,
+        source: "PTAX",
+      },
+    },
+    select: { buyRate: true, sellRate: true },
+  });
+}

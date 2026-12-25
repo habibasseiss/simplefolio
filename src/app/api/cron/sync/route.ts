@@ -1,60 +1,27 @@
-import { importAllDividendsAction } from "@/actions/dividend.actions";
-import { syncAllPriceHistoryAction } from "@/actions/price-history.actions";
-import {
-  backfillPtaxSnapshotsAction,
-  syncPtaxRatesAction,
-} from "@/actions/ptax.actions";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUserId } from "@/data/user";
+import { getCronSecret } from "@/lib/env";
+import { syncAll } from "@/services/sync";
 
-export async function POST(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+export async function POST(request: NextRequest) {
+  if (!isAuthorized(request.headers.get("authorization"))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  try {
-    // Step 1: Import dividends and prices in parallel (independent)
-    const [dividends, prices] = await Promise.allSettled([
-      importAllDividendsAction(false),
-      syncAllPriceHistoryAction(),
-    ]);
+  const report = await syncAll(getCurrentUserId());
+  console.log("Cron job result:", report);
+  return NextResponse.json(report);
+}
 
-    // Step 2: Sync PTAX rates — runs after dividends so new transactions are included
-    const ptaxSync = await syncPtaxRatesAction().then(
-      (value) => ({ status: "fulfilled" as const, value }),
-      (reason: unknown) => ({ status: "rejected" as const, reason }),
-    );
+/** Without a configured secret, nobody is authorized. */
+function isAuthorized(header: string | null): boolean {
+  const secret = getCronSecret();
+  if (!secret || !header) return false;
+  return timingSafeEqual(digest(header), digest(`Bearer ${secret}`));
+}
 
-    // Step 3: Backfill fxSnapshots on any transactions still missing them
-    const ptaxBackfill = await backfillPtaxSnapshotsAction().then(
-      (value) => ({ status: "fulfilled" as const, value }),
-      (reason: unknown) => ({ status: "rejected" as const, reason }),
-    );
-
-    const result = {
-      dividends: dividends.status === "fulfilled"
-        ? dividends.value
-        : { error: String(dividends.reason) },
-      prices: prices.status === "fulfilled"
-        ? prices.value
-        : { error: String(prices.reason) },
-      ptaxSync: ptaxSync.status === "fulfilled"
-        ? ptaxSync.value
-        : { error: String(ptaxSync.reason) },
-      ptaxBackfill: ptaxBackfill.status === "fulfilled"
-        ? ptaxBackfill.value
-        : { error: String(ptaxBackfill.reason) },
-    };
-
-    console.log("Cron job result:", result);
-
-    return NextResponse.json(result);
-  } catch (error) {
-    console.error("Cron job failed:", error);
-    return NextResponse.json(
-      { error: "Internal Server Error" },
-      { status: 500 },
-    );
-  }
+/** `timingSafeEqual` needs inputs of equal length. */
+function digest(value: string): Buffer {
+  return createHash("sha256").update(value).digest();
 }

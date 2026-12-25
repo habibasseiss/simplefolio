@@ -41,16 +41,16 @@ export async function loadPortfolio(
     findSymbolNames(instruments.map(({ symbol }) => symbol)),
   ]);
 
-  const priceCurrency = new Map(
+  const priceCurrencies = new Map(
     [...storedPrices].map(([symbol, points]) => [
       symbol,
-      points.at(-1)!.currency,
+      [...new Set(points.map((point) => point.currency))],
     ]),
   );
   const converter = await loadConverter(
     [
       ...allTransactions.map((tx) => tx.account.currency),
-      ...priceCurrency.values(),
+      ...[...priceCurrencies.values()].flat(),
     ],
     requestedCurrency,
   );
@@ -62,9 +62,9 @@ export async function loadPortfolio(
   for (const tx of allTransactions) {
     for (const currency of [
       tx.account.currency,
-      priceCurrency.get(tx.symbol),
+      ...(priceCurrencies.get(tx.symbol) ?? []),
     ]) {
-      if (currency === undefined || converter.has(currency)) continue;
+      if (converter.has(currency)) continue;
       excluded.add(tx.symbol);
       missing.add(currency);
     }

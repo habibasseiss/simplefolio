@@ -168,3 +168,26 @@ export async function findTradedInstruments(
   }
   return [...instruments.values()];
 }
+
+/** Distinct trade dates per currency, for accounts that are not in BRL. */
+export async function findForeignTradeDates(
+  userId: string,
+): Promise<Map<string, Date[]>> {
+  const rows = await prisma.transaction.findMany({
+    where: { account: { userId, currency: { not: "BRL" } } },
+    distinct: ["accountId", "date"],
+    select: { date: true, account: { select: { currency: true } } },
+  });
+
+  const datesByCurrency = new Map<string, Map<number, Date>>();
+  for (const { date, account } of rows) {
+    const dates = datesByCurrency.get(account.currency) ?? new Map();
+    datesByCurrency.set(account.currency, dates.set(date.getTime(), date));
+  }
+  return new Map(
+    [...datesByCurrency].map(([currency, dates]) => [
+      currency,
+      [...dates.values()],
+    ]),
+  );
+}

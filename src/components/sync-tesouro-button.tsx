@@ -1,54 +1,32 @@
 "use client";
 
-import { syncTesouroPriceHistoryAction } from "@/actions/tesouro.actions";
-import { Button } from "@/components/ui/button";
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
 import { toast } from "sonner";
+import { syncBondPricesAction } from "@/actions/sync.actions";
+import { SyncButton, toastError } from "@/components/sync-button";
 
-/**
- * Button that triggers a manual sync of Tesouro Direto PU price history.
- * Mirrors `SyncPriceHistoryButton` in structure and behaviour.
- */
-export function SyncTesouroButton() {
-  const [isPending, startTransition] = useTransition();
-  const router = useRouter();
-
-  function handleClick() {
-    startTransition(async () => {
-      const toastId = toast.loading("Syncing bond prices…");
-      try {
-        const result = await syncTesouroPriceHistoryAction();
-        if (result.errors.length > 0) {
-          console.warn("[SyncTesouro] Errors for bonds:", result.errors);
-          toast.error("Could not sync some bond prices", {
-            id: toastId,
-            description: result.errors.join(", "),
-            duration: 12000,
-          });
-        } else {
-          toast.success(
-            result.synced > 0
-              ? `Synced ${result.synced} bond price point${result.synced !== 1 ? "s" : ""}`
-              : "Bond prices are already up to date",
-            { id: toastId },
-          );
-        }
-        router.refresh();
-      } catch (err) {
-        console.error("[SyncTesouro] Unexpected error:", err);
-        toast.error("Bond price sync failed", {
-          id: toastId,
-          description: err instanceof Error ? err.message : String(err),
-          duration: 12000,
-        });
-      }
-    });
+async function run(toastId?: string | number) {
+  const { synced, errors } = await syncBondPricesAction();
+  if (errors.length > 0) {
+    toastError("Could not sync some bond prices", errors.join(", "), toastId);
+    return;
   }
+  toast.success(
+    synced > 0
+      ? `Synced ${synced} bond price point${synced !== 1 ? "s" : ""}`
+      : "Bond prices are already up to date",
+    { id: toastId },
+  );
+}
 
+/** Triggers a manual sync of Tesouro Direto prices. */
+export function SyncTesouroButton() {
   return (
-    <Button variant="outline" onClick={handleClick} disabled={isPending}>
-      {isPending ? "Syncing…" : "Sync Bond Prices"}
-    </Button>
+    <SyncButton
+      label="Sync Bond Prices"
+      pendingLabel="Syncing…"
+      failureTitle="Bond price sync failed"
+      loadingMessage="Syncing bond prices…"
+      run={run}
+    />
   );
 }

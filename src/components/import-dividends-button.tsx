@@ -1,35 +1,24 @@
-"use client"
+"use client";
 
-import { importDividendsAction } from "@/actions/dividend.actions"
-import { Button } from "@/components/ui/button"
-import { DownloadIcon } from "lucide-react"
-import { useRouter } from "next/navigation"
-import { useTransition } from "react"
-import { toast } from "sonner"
+import { DownloadIcon } from "lucide-react";
+import { toast } from "sonner";
+import { importDividendsAction } from "@/actions/sync.actions";
+import { SyncButton, toastImportedDividends } from "@/components/sync-button";
 
 export function ImportDividendsButton({ symbol }: { symbol: string }) {
-  const [isPending, startTransition] = useTransition()
-  const router = useRouter()
-
-  function handleClick() {
-    startTransition(async () => {
-      const result = await importDividendsAction(symbol)
-      if (result.error) {
-        toast.error(result.error)
-      } else {
-        toast.success(
-          `Imported ${result.inserted} dividend transaction${result.inserted !== 1 ? "s" : ""}` +
-          (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
-        )
-        router.refresh()
-      }
-    })
+  async function run() {
+    const { inserted, skipped, error } = await importDividendsAction(symbol);
+    if (error) toast.error(error);
+    else toastImportedDividends(inserted, skipped);
   }
 
   return (
-    <Button variant="outline" onClick={handleClick} disabled={isPending}>
-      <DownloadIcon />
-      {isPending ? "Importing…" : "Get Dividends"}
-    </Button>
-  )
+    <SyncButton
+      label="Get Dividends"
+      pendingLabel="Importing…"
+      failureTitle="Dividend import failed"
+      icon={() => <DownloadIcon />}
+      run={run}
+    />
+  );
 }
