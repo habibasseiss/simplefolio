@@ -35,7 +35,7 @@ Imports only point downwards.
 | --- | --- |
 | Failed FX lookup became 1 and was cached for 24 h | Lookup throws, so it is never cached. Affected amounts are left out of totals and the page says so |
 | Missing PTAX rate became 1 in the tax report | The affected asset is left out and named in a warning |
-| PTAX fallback could be months old | Fallback is limited to 7 days |
+| PTAX fallback could be months old | The sync stores the rate that applies on weekends and holidays (up to 7 days back); everything else uses exact dates |
 | Dividend-adjusted prices plus dividends double-counted income | Store the split-adjusted close. Old rows are flagged and replaced on the next sync; until then they stay visible |
 | Symbol page subtracted sale proceeds from cost | One average-cost calculator everywhere |
 | Account chart mixed currencies | Converted to the account currency |

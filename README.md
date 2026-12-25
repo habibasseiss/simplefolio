@@ -21,25 +21,23 @@ A self-hosted personal wealth management app built with Next.js, Prisma, and Pos
 
 ### 🛠 Data Portability & Health
 - **Bulk Import / Export** — Easily migrate or back up your transaction history via CSV. Automatically identifies accounts, asset classes, and parses foreign currencies.
-- **Robust Integration Testing** — Covered extensively by unit tests (Vitest) for mission-critical domain logic and Patrol integration tests to ensure reliable, unbreakable releases.
+- **Robust Integration Testing** — Covered extensively by unit tests (Vitest) for mission-critical domain logic to ensure reliable, unbreakable releases.
 
-## Finance Integrations Architecture
+## Architecture
 
-Simplefolio uses a decoupled **DataProvider** registry to connect with external financial APIs and markets. This ensures the application logic is completely agnostic of the underlying data source, whether it's Yahoo Finance, a local central bank, or a custom internal API.
+Pages and actions call use cases in `services/`, which combine pure calculations from `domain/` with database access in `data/` and external APIs in `integrations/`. See [AGENTS.md](AGENTS.md) for the full layer rules.
 
-### Current Providers
+### Price providers
 
-1. **Yahoo Finance (`YAHOO`)**: The default provider tailored for global equities, ETFs, and mutual funds. Handles standard ticker symbols (e.g. `AAPL`, `VT`).
-2. **Tesouro Direto (`TESOURO`)**: A specialized integration tailored for Brazilian sovereign bonds. Handles parsing proprietary bond names (e.g. `Tesouro Selic 2029`), resolving them into internal canonical tickers (e.g. `TD:TESOURO_SELIC_2029`), and fetching accurate unit prices (PU) directly from the Brazilian treasury endpoint.
+1. **Yahoo Finance (`YAHOO`)**: equities and ETFs, using standard tickers such as `VT`. Also supplies dividends, quotes and exchange rates.
+2. **Tesouro Direto (`TESOURO`)**: Brazilian government bonds. Names such as `Tesouro Selic 2029` are stored as `TESOURO_SELIC_2029`.
 
-### Adding a New Data Source
+### Adding a provider
 
-To add a new bond or equity provider (for example, US Treasury Direct or a Crypto exchange), follow these steps:
-
-1. **Implement `DataProvider`**: Create a new class under `src/lib/providers/` that implements the `DataProvider` interface. You must define a unique `id` (e.g., `TREASURY_DIRECT`), an `instrumentType` (e.g., `BOND`), and implement the `syncPriceHistory(ticker, fromDate)` method to fetch and map data into standard `PriceCandle` models.
-2. **Register the Provider**: In the same file, instantiate your class and call `registerProvider(myNewProvider)` from the registry.
-3. **Load the Provider**: Add a side-effect import for your new provider file inside `src/lib/providers/index.ts` to ensure it boots up when the app initializes.
-4. **Action & UI Layer**: Update or create server actions and UI components that save transactions with the `instrumentProvider` matching your provider's `id`. The core system will automatically route pricing syncs, chart aggregations, and currency conversions using the centralized registry based on this ID.
+1. Add its ID to `PROVIDER_IDS` in `src/domain/instrument.ts`.
+2. Implement `PriceProvider` (`src/integrations/types.ts`) in `src/integrations/`. It must throw on failure and must not touch the database.
+3. Register it in `src/integrations/price-providers.ts`. Price syncing, charts and currency conversion then work without further changes.
+4. Add the UI needed to record its transactions.
 
 ## Tech stack
 
@@ -173,11 +171,13 @@ src/
       holdings/        # Aggregate holdings view
       settings/        # Import tools
       symbol/          # Symbol detail and price history
-  actions/             # Next.js Server Actions (mutations)
-  components/          # Shared UI components
-  domain/              # Business logic (portfolio calculations, finance)
-  lib/                 # Prisma client, utilities, formatters
-  repositories/        # Database query functions
+  actions/             # Server Actions: validate, call a service, revalidate
+  components/          # UI components
+  services/            # Use cases: portfolio, sync, import, tax report
+  data/                # Database queries (the only code using Prisma)
+  integrations/        # Yahoo Finance, Tesouro Direto and PTAX clients
+  domain/              # Pure calculations and validation schemas
+  lib/                 # Formatting, environment and small helpers
 ```
 
 ---
