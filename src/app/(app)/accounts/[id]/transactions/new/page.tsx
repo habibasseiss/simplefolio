@@ -5,8 +5,9 @@ import { Page } from "@/components/page"
 import { TesouroBondTransactionForm } from "@/components/tesouro-transaction-form"
 import { TransactionForm } from "@/components/transaction-form"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { findAccountById, findAccountsByUserId } from "@/data/accounts"
+import { findAccountById, findAccounts } from "@/data/accounts"
 import { getCurrentUserId } from "@/data/user"
+import { getNraTaxRate } from "@/lib/env"
 import { notFound } from "next/navigation"
 
 export default async function NewTransactionPage({
@@ -18,14 +19,14 @@ export default async function NewTransactionPage({
   const userId = getCurrentUserId()
   const [account, accounts] = await Promise.all([
     findAccountById(id, userId),
-    findAccountsByUserId(userId)
+    findAccounts(userId)
   ])
 
   if (!account) notFound()
 
   const transactionAction = createTransactionAction.bind(null, id)
   const tesouroAction = createTesouroTransactionAction.bind(null, id)
-  const nraTaxRate = process.env.NRA_TAX ? parseFloat(process.env.NRA_TAX) : null
+  const nraTaxRate = getNraTaxRate()
 
   return (
     <Page>

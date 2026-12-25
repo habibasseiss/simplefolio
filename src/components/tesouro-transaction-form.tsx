@@ -1,25 +1,21 @@
 "use client";
 
-import type { ActionResult } from "@/actions/account.actions";
-import { TesouroBondCombobox } from "@/components/tesouro-bond-combobox";
+import type { ActionResult } from "@/actions/types";
+import {
+  AccountField,
+  FormError,
+  FormField,
+  NativeSelect,
+  toDateInputValue,
+} from "@/components/form-field";
+import {
+  type BondResult,
+  TesouroBondCombobox,
+} from "@/components/tesouro-bond-combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { tickerToBondName } from "@/domain/tesouro/tesouro.schema";
 import { useActionState, useState } from "react";
-
-function toDateInputValue(date: Date | string | undefined) {
-  if (!date) return "";
-  return new Date(date).toISOString().slice(0, 10);
-}
-
-interface BondResult {
-  id: string;
-  title: string;
-  maturityDate: string;
-  puCompra: number;
-  taxaCompra: number;
-}
 
 interface TesouroBondTransactionFormProps {
   action: (prev: ActionResult, formData: FormData) => Promise<ActionResult>;
@@ -56,6 +52,7 @@ export function TesouroBondTransactionForm({
   submitLabel = "Save",
 }: TesouroBondTransactionFormProps) {
   const [state, formAction, isPending] = useActionState(action, {});
+  const errors = state.fieldErrors;
 
   const [selectedType, setSelectedType] = useState<"BUY" | "SELL">(
     defaultValues?.type ?? "BUY",
@@ -80,63 +77,32 @@ export function TesouroBondTransactionForm({
 
   return (
     <form action={formAction} className="flex flex-col gap-6">
-      {/* Account Selector */}
-      {accounts && accounts.length > 1 && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="accountId">Account</Label>
-          <select
-            id="accountId"
-            name="accountId"
-            defaultValue={defaultAccountId}
-            className="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {accounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name}
-              </option>
-            ))}
-          </select>
-          {state.fieldErrors?.accountId && (
-            <p className="text-sm text-destructive">{state.fieldErrors.accountId[0]}</p>
-          )}
-        </div>
-      )}
+      <AccountField
+        accounts={accounts}
+        defaultAccountId={defaultAccountId}
+        errors={errors?.accountId}
+      />
 
-      {/* Transaction Type */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="type">Type</Label>
-        <select
+      <FormField id="type" label="Type" errors={errors?.type}>
+        <NativeSelect
           id="type"
           name="type"
           value={selectedType}
           onChange={(e) => setSelectedType(e.target.value as "BUY" | "SELL")}
-          className="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           <option value="BUY">Buy</option>
           <option value="SELL">Sell</option>
-        </select>
-        {state.fieldErrors?.type && (
-          <p className="text-sm text-destructive">{state.fieldErrors.type[0]}</p>
-        )}
-      </div>
+        </NativeSelect>
+      </FormField>
 
-      {/* Bond Picker */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="bondName-display">Bond</Label>
+      <FormField id="bondName-display" label="Bond" errors={errors?.bondName}>
         <TesouroBondCombobox
           defaultValue={defaultBondTitle}
           onBondSelect={handleBondSelect}
         />
-        {state.fieldErrors?.bondName && (
-          <p className="text-sm text-destructive">
-            {state.fieldErrors.bondName[0]}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      {/* Date */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="date">Date</Label>
+      <FormField id="date" label="Date" errors={errors?.date}>
         <Input
           id="date"
           name="date"
@@ -144,15 +110,14 @@ export function TesouroBondTransactionForm({
           defaultValue={toDateInputValue(defaultValues?.date)}
           required
         />
-        {state.fieldErrors?.date && (
-          <p className="text-sm text-destructive">{state.fieldErrors.date[0]}</p>
-        )}
-      </div>
+      </FormField>
 
-      {/* Quantity + Unit Price */}
       <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="quantity">Quantity (units)</Label>
+        <FormField
+          id="quantity"
+          label="Quantity (units)"
+          errors={errors?.quantity}
+        >
           <Input
             id="quantity"
             name="quantity"
@@ -163,15 +128,13 @@ export function TesouroBondTransactionForm({
             defaultValue={defaultValues?.quantity}
             required
           />
-          {state.fieldErrors?.quantity && (
-            <p className="text-sm text-destructive">
-              {state.fieldErrors.quantity[0]}
-            </p>
-          )}
-        </div>
+        </FormField>
 
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="unitPrice">Unit Price (BRL)</Label>
+        <FormField
+          id="unitPrice"
+          label="Unit Price (BRL)"
+          errors={errors?.unitPrice}
+        >
           <Input
             id="unitPrice"
             name="unitPrice"
@@ -183,17 +146,14 @@ export function TesouroBondTransactionForm({
             onChange={(e) => setUnitPrice(e.target.value)}
             required
           />
-          {state.fieldErrors?.unitPrice && (
-            <p className="text-sm text-destructive">
-              {state.fieldErrors.unitPrice[0]}
-            </p>
-          )}
-        </div>
+        </FormField>
       </div>
 
-      {/* Purchase Rate */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="purchaseRate">Rate at Purchase — Taxa (optional)</Label>
+      <FormField
+        id="purchaseRate"
+        label="Rate at Purchase — Taxa (optional)"
+        errors={errors?.purchaseRate}
+      >
         <Input
           id="purchaseRate"
           name="purchaseRate"
@@ -204,18 +164,15 @@ export function TesouroBondTransactionForm({
           value={purchaseRate}
           onChange={(e) => setPurchaseRate(e.target.value)}
         />
-        {state.fieldErrors?.purchaseRate && (
-          <p className="text-sm text-destructive">
-            {state.fieldErrors.purchaseRate[0]}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      {/* Fee */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="fee">
-          {selectedType === "SELL" ? "Fee / Tax (optional)" : "Fee (optional)"}
-        </Label>
+      <FormField
+        id="fee"
+        label={
+          selectedType === "SELL" ? "Fee / Tax (optional)" : "Fee (optional)"
+        }
+        errors={errors?.fee}
+      >
         <Input
           id="fee"
           name="fee"
@@ -225,30 +182,18 @@ export function TesouroBondTransactionForm({
           placeholder="0.00"
           defaultValue={defaultValues?.fee ?? 0}
         />
-        {state.fieldErrors?.fee && (
-          <p className="text-sm text-destructive">{state.fieldErrors.fee[0]}</p>
-        )}
-      </div>
+      </FormField>
 
-      {/* Notes */}
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="notes">Notes (optional)</Label>
+      <FormField id="notes" label="Notes (optional)" errors={errors?.notes}>
         <Input
           id="notes"
           name="notes"
           placeholder="Any additional notes"
           defaultValue={defaultValues?.notes ?? ""}
         />
-        {state.fieldErrors?.notes && (
-          <p className="text-sm text-destructive">
-            {state.fieldErrors.notes[0]}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      {state.error && (
-        <p className="text-sm text-destructive">{state.error}</p>
-      )}
+      <FormError message={state.error} />
 
       <Button type="submit" disabled={isPending} className="w-fit">
         {isPending ? "Saving…" : submitLabel}

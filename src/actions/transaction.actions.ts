@@ -1,74 +1,34 @@
 "use server";
 
+import type { ActionResult } from "@/actions/types";
+import { getCurrentUserId } from "@/data/user";
 import {
   createTransactionSchema,
   updateTransactionSchema,
 } from "@/domain/transaction/transaction.schema";
-import { getFinanceProvider } from "@/integrations/finance";
-import { findAccountById } from "@/data/accounts";
-import { upsertSymbol } from "@/data/symbols";
 import {
   createTransaction,
   deleteTransaction,
-  findTransactionById,
   updateTransaction,
-} from "@/data/transactions";
-import { getCurrentUserId } from "@/data/user";
-import { buildPtaxSnapshotForTransaction } from "@/actions/ptax.actions";
-import { prisma } from "@/data/prisma";
-import { Prisma } from "@/generated/prisma/client";
+} from "@/services/transactions";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { ActionResult } from "./account.actions";
-
 
 export async function createTransactionAction(
   routeAccountId: string,
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
-  const targetAccountId = (formData.get("accountId") as string) ||
-    routeAccountId;
-  const applyNraTax = formData.get("applyNraTax") === "on";
-  const nraTax = applyNraTax && process.env.NRA_TAX
-    ? parseFloat(process.env.NRA_TAX)
-    : null;
-  const reinvestDividends = formData.get("reinvestDividends") === "on";
-
-  const parsed = createTransactionSchema.safeParse({
-    ...Object.fromEntries(formData),
-    nraTax,
-    reinvestDividends,
-  });
+  const parsed = createTransactionSchema.safeParse(readFields(formData));
   if (!parsed.success) {
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const userId = getCurrentUserId();
-  const account = await findAccountById(targetAccountId, userId);
-  if (!account) throw new Error("Account not found");
+  const accountId = (formData.get("accountId") as string) || routeAccountId;
+  await createTransaction(getCurrentUserId(), accountId, parsed.data);
 
-  const tx = await createTransaction(targetAccountId, parsed.data);
-
-  // Attempt to snapshot the PTAX rate at trade time (best-effort, never blocks)
-  const fxSnapshots = await buildPtaxSnapshotForTransaction(
-    account.currency,
-    parsed.data.date,
-  );
-  if (fxSnapshots) {
-    await prisma.transaction.update({
-      where: { id: tx.id },
-      data: { fxSnapshots: fxSnapshots as unknown as Prisma.InputJsonValue },
-    });
-  }
-
-  const { name, exchange } = await getFinanceProvider().getSymbolInfo(
-    parsed.data.symbol,
-  );
-  await upsertSymbol({ ticker: parsed.data.symbol, name, exchange });
-
-  revalidatePath(`/accounts/${targetAccountId}`);
-  redirect(`/accounts/${targetAccountId}`);
+  revalidatePath(`/accounts/${accountId}`);
+  redirect(`/accounts/${accountId}`);
 }
 
 export async function updateTransactionAction(
@@ -76,74 +36,45 @@ export async function updateTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
-  const userId = getCurrentUserId();
-  const existing = await findTransactionById(txId, userId);
-  if (!existing) return { error: "Transaction not found" };
-  const originalAccountId = existing.accountId;
-
-  const targetAccountId = (formData.get("accountId") as string) ||
-    originalAccountId;
-  const applyNraTax = formData.get("applyNraTax") === "on";
-  const nraTax = applyNraTax && process.env.NRA_TAX
-    ? parseFloat(process.env.NRA_TAX)
-    : null;
-  const reinvestDividends = formData.get("reinvestDividends") === "on";
-
   const parsed = updateTransactionSchema.safeParse({
-    ...Object.fromEntries(formData),
-    nraTax,
-    reinvestDividends,
+    ...readFields(formData),
+    // The form only offers the tax for dividends; keep it on reinvested buys.
+    ...(formData.get("type") !== "DIVIDEND" && { nraTax: undefined }),
   });
   if (!parsed.success) {
     return { fieldErrors: parsed.error.flatten().fieldErrors };
   }
 
-  const account = await findAccountById(targetAccountId, userId);
-  if (!account) throw new Error("Account not found");
+  const result = await updateTransaction(
+    getCurrentUserId(),
+    txId,
+    (formData.get("accountId") as string) || null,
+    parsed.data,
+  );
+  if ("error" in result) return result;
 
-  await updateTransaction(txId, originalAccountId, {
-    ...parsed.data,
-    accountId: targetAccountId,
-  });
-
-  // Re-snapshot PTAX at the (potentially new) transaction date
-  if (parsed.data.date) {
-    const fxSnapshots = await buildPtaxSnapshotForTransaction(
-      account.currency,
-      parsed.data.date,
-    );
-    if (fxSnapshots !== null) {
-      await prisma.transaction.update({
-        where: { id: txId },
-        data: { fxSnapshots: fxSnapshots as unknown as Prisma.InputJsonValue },
-      });
-    }
-  }
-
-  if (parsed.data.symbol) {
-    const { name, exchange } = await getFinanceProvider().getSymbolInfo(
-      parsed.data.symbol,
-    );
-    await upsertSymbol({ ticker: parsed.data.symbol, name, exchange });
-  }
-
-  revalidatePath(`/accounts/${targetAccountId}`);
-  if (targetAccountId !== originalAccountId) {
-    revalidatePath(`/accounts/${originalAccountId}`);
-  }
-  redirect(`/accounts/${targetAccountId}`);
+  revalidatePath(`/accounts/${result.accountId}`);
+  revalidatePath(`/accounts/${result.previousAccountId}`);
+  redirect(`/accounts/${result.accountId}`);
 }
 
+/** Works for every kind of transaction, bonds included. */
 export async function deleteTransactionAction(
   txId: string,
 ): Promise<ActionResult> {
-  const userId = getCurrentUserId();
-  const existing = await findTransactionById(txId, userId);
-  if (!existing) return { error: "Transaction not found" };
-  const accountId = existing.accountId;
+  const result = await deleteTransaction(getCurrentUserId(), txId);
+  if ("error" in result) return result;
 
-  await deleteTransaction(txId, accountId);
+  revalidatePath(`/accounts/${result.accountId}`);
+  redirect(`/accounts/${result.accountId}`);
+}
 
-  revalidatePath(`/accounts/${accountId}`);
-  redirect(`/accounts/${accountId}`);
+/** Unchecked boxes are not sent. The tax checkbox carries its rate as value. */
+function readFields(formData: FormData) {
+  const nraTax = formData.get("applyNraTax");
+  return {
+    ...Object.fromEntries(formData),
+    nraTax: nraTax === null ? null : Number(nraTax),
+    reinvestDividends: formData.get("reinvestDividends") === "on",
+  };
 }

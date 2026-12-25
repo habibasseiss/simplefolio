@@ -1,0 +1,36 @@
+import { loadPtaxRates } from "@/data/fx-rates";
+import { findTransactions, type TransactionRow } from "@/data/transactions";
+import {
+  buildTaxReport,
+  type PtaxQuote,
+  type TaxReport,
+} from "@/domain/tax/tax-report";
+
+export async function getTaxReport(
+  userId: string,
+  baseYear: number,
+): Promise<TaxReport> {
+  const endOfYear = new Date(Date.UTC(baseYear, 11, 31, 23, 59, 59, 999));
+  const transactions = (
+    await findTransactions(userId, { until: endOfYear })
+  ).filter((tx) => tx.account.currency !== "BRL");
+
+  const storedRates = await loadPtaxRates(
+    transactions
+      .filter((tx) => !findSnapshotQuote(tx))
+      .map((tx) => tx.account.currency),
+  );
+
+  return buildTaxReport(baseYear, transactions, (tx) => {
+    const snapshot = findSnapshotQuote(tx);
+    if (snapshot) return snapshot;
+    // Exact dates only: the sync stores the applicable rate for weekends and
+    // holidays, so a gap means the official rate is still unknown.
+    const stored = storedRates.find(tx.account.currency, tx.date);
+    return stored && { buy: stored.buyRate, sell: stored.sellRate };
+  });
+}
+
+function findSnapshotQuote(tx: TransactionRow): PtaxQuote | null {
+  return tx.fxSnapshots?.[`${tx.account.currency}/BRL`] ?? null;
+}

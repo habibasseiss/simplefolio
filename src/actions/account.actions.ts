@@ -1,5 +1,6 @@
 "use server";
 
+import type { ActionResult } from "@/actions/types";
 import {
   createAccountSchema,
   updateAccountSchema,
@@ -12,11 +13,6 @@ import {
 import { getCurrentUserId } from "@/data/user";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-
-export type ActionResult = {
-  error?: string;
-  fieldErrors?: Record<string, string[]>;
-};
 
 export async function createAccountAction(
   _prev: ActionResult,

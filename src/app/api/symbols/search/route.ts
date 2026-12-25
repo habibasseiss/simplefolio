@@ -1,12 +1,14 @@
-import { getFinanceProvider } from "@/integrations/finance";
+import { searchSymbols } from "@/integrations/yahoo";
 import { NextResponse } from "next/server";
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const q = searchParams.get("q")?.trim();
+  const query = new URL(request.url).searchParams.get("q")?.trim();
+  if (!query) return NextResponse.json([]);
 
-  if (!q || q.length < 1) return NextResponse.json([]);
-
-  const results = await getFinanceProvider().searchSymbols(q);
-  return NextResponse.json(results);
+  try {
+    return NextResponse.json(await searchSymbols(query));
+  } catch (error) {
+    console.error("[GET /api/symbols/search] Error:", error);
+    return NextResponse.json([], { status: 502 });
+  }
 }

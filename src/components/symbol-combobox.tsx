@@ -42,10 +42,7 @@ export function SymbolCombobox({
         const res = await fetch(
           `/api/symbols/search?q=${encodeURIComponent(query)}`,
         );
-        if (res.ok) {
-          const data = (await res.json()) as SymbolResult[];
-          setResults(data);
-        }
+        setResults(res.ok ? ((await res.json()) as SymbolResult[]) : []);
       } catch {
         // silently ignore search errors
       }

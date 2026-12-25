@@ -3,7 +3,7 @@
 import { Input } from "@/components/ui/input";
 import { useEffect, useRef, useState } from "react";
 
-interface BondResult {
+export interface BondResult {
   id: string;
   title: string;
   maturityDate: string;
@@ -47,19 +47,13 @@ export function TesouroBondCombobox({
       try {
         const res = await fetch("/api/tesouro/bonds?type=compra");
         if (res.ok) {
-          const data = (await res.json()) as BondResult[];
-          // Pre-populate if we have a defaultValue
-          if (defaultValue) {
-            // Don't show the dropdown, just mark dirty — user can search
-          }
-          setResults(data);
+          setResults((await res.json()) as BondResult[]);
         }
       } catch {
         // silent
       }
     }
     loadInitial();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -72,10 +66,7 @@ export function TesouroBondCombobox({
           ? `/api/tesouro/bonds?q=${encodeURIComponent(query)}`
           : "/api/tesouro/bonds";
         const res = await fetch(url);
-        if (res.ok) {
-          const data = (await res.json()) as BondResult[];
-          setResults(data);
-        }
+        setResults(res.ok ? ((await res.json()) as BondResult[]) : []);
       } catch {
         // silent
       }

@@ -3,10 +3,10 @@ import { DeleteTransactionButton } from "@/components/delete-transaction-button"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { TransactionForm } from "@/components/transaction-form"
-import type { Transaction } from "@/domain/transaction/transaction.types"
-import { findAccountsByUserId } from "@/data/accounts"
+import { findAccounts } from "@/data/accounts"
 import { findTransactionById } from "@/data/transactions"
 import { getCurrentUserId } from "@/data/user"
+import { getNraTaxRate } from "@/lib/env"
 import { notFound } from "next/navigation"
 
 export default async function EditTransactionPage({
@@ -19,13 +19,14 @@ export default async function EditTransactionPage({
 
   const [transaction, accounts] = await Promise.all([
     findTransactionById(txId, userId),
-    findAccountsByUserId(userId),
+    findAccounts(userId),
   ])
 
   if (!transaction) notFound()
 
   const action = updateTransactionAction.bind(null, txId)
-  const nraTaxRate = process.env.NRA_TAX ? parseFloat(process.env.NRA_TAX) : null
+  // A recorded rate wins over the configured one, so an edit never changes it.
+  const nraTaxRate = transaction.nraTax ?? getNraTaxRate()
 
   return (
     <Page>
@@ -41,7 +42,7 @@ export default async function EditTransactionPage({
       <div className="mx-auto w-full max-w-md">
         <TransactionForm
           action={action}
-          defaultValues={transaction as unknown as Partial<Transaction>}
+          defaultValues={transaction}
           accounts={accounts}
           defaultAccountId={transaction.account.id}
           nraTaxRate={nraTaxRate}
