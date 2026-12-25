@@ -1,8 +1,10 @@
 import { FxRateTable, loadPtaxRates } from "@/data/fx-rates";
+import { findRefundableSymbols } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTaxReport } from "../tax-report";
 
+vi.mock("@/data/symbols");
 vi.mock("@/data/transactions");
 vi.mock("@/data/fx-rates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/fx-rates")>()),
@@ -35,6 +37,7 @@ describe("getTaxReport", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(loadPtaxRates).mockResolvedValue(new FxRateTable([storedRate]));
+    vi.mocked(findRefundableSymbols).mockResolvedValue(new Set());
   });
 
   it("loads everything up to the end of the base year, in UTC", async () => {
@@ -63,7 +66,7 @@ describe("getTaxReport", () => {
     ]);
     const { assets, dividends } = await getTaxReport("user-1", 2025);
     expect(assets[0].totalCostBrl).toBeCloseTo(4900);
-    expect(dividends[0].grossBrl).toBeCloseTo(48);
+    expect(dividends[0].grossBrl).toBeCloseTo(49);
     expect(loadPtaxRates).toHaveBeenCalledTimes(1);
   });
 
@@ -75,6 +78,24 @@ describe("getTaxReport", () => {
     const { assets, missingRates } = await getTaxReport("user-1", 2025);
     expect(assets.map(({ symbol }) => symbol)).toEqual(["VT"]);
     expect(missingRates.map(({ symbol }) => symbol)).toEqual(["VOO"]);
+  });
+
+  it("gives no credit for symbols marked as refundable", async () => {
+    vi.mocked(findRefundableSymbols).mockResolvedValue(new Set(["SGOV"]));
+    vi.mocked(findTransactions).mockResolvedValue([
+      transaction({ type: "DIVIDEND", symbol: "SGOV", nraTax: 0.3 }),
+      transaction({ type: "DIVIDEND", symbol: "VT", nraTax: 0.3 }),
+    ]);
+    const { assetResults } = await getTaxReport("user-1", 2025);
+    expect(
+      assetResults.map(({ symbol, foreignTaxCreditBrl }) => [
+        symbol,
+        foreignTaxCreditBrl! > 0,
+      ]),
+    ).toEqual([
+      ["SGOV", false],
+      ["VT", true],
+    ]);
   });
 
   it("ignores BRL accounts", async () => {

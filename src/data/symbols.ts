@@ -38,3 +38,24 @@ export async function findSymbolNames(
   });
   return new Map(rows.map((row) => [row.ticker, row.name]));
 }
+
+/** Tickers whose foreign withholding tax can be recovered abroad. */
+export async function findRefundableSymbols(): Promise<Set<string>> {
+  const rows = await prisma.symbol.findMany({
+    where: { withholdingRefundable: true },
+    select: { ticker: true },
+  });
+  return new Set(rows.map(({ ticker }) => ticker));
+}
+
+/** The symbol may not be registered yet, since that is best effort. */
+export async function saveWithholdingRefundable(
+  ticker: string,
+  withholdingRefundable: boolean,
+): Promise<void> {
+  await prisma.symbol.upsert({
+    where: { ticker },
+    create: { ticker, withholdingRefundable },
+    update: { withholdingRefundable },
+  });
+}

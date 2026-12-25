@@ -1,3 +1,4 @@
+import { addDays } from "@/domain/dates";
 import {
   applyTrade,
   averageCost,
@@ -32,10 +33,7 @@ export interface CapitalGainEvent {
   gainLossBrl: number | null;
 }
 
-/**
- * Dividends of one symbol in one currency. The tax fields are null for years
- * before the annual regime.
- */
+/** Dividends of one symbol in one currency. */
 export interface DividendSummary {
   symbol: string;
   currency: string;
@@ -44,11 +42,29 @@ export interface DividendSummary {
   grossBrl: number;
   taxWithheld: number;
   taxWithheldBrl: number;
-  /** Brazilian tax before the credit. */
+}
+
+/**
+ * Taxable result of one asset in the year, calculated like the IRPF program:
+ * each asset uses its own credit before losses offset other assets. The last
+ * three fields are null for years before the annual regime.
+ */
+export interface AssetTaxResult {
+  symbol: string;
+  /** Gains minus losses. */
+  salesGainBrl: number;
+  /** Before withholding. */
+  dividendsBrl: number;
+  incomeBrl: number;
+  /** Withheld abroad, whether or not it gives a credit. */
+  foreignTaxBrl: number;
+  isWithholdingRefundable: boolean;
+  /** 15% of a positive income, before the credit. */
   taxBrl: number | null;
-  /** Withheld tax that can be used, limited to the tax on each dividend. */
+  /** Limited to `taxBrl`; zero if the withheld tax is refundable abroad. */
   foreignTaxCreditBrl: number | null;
-  taxOwedBrl: number | null;
+  /** Income not covered by the credit, or the loss if negative. */
+  resultBrl: number | null;
 }
 
 export interface PtaxEvent {
@@ -60,6 +76,10 @@ export interface PtaxEvent {
   amount: number;
   ptaxRate: number;
   brlValue: number;
+  /** Tax withheld from a dividend, which has its own rate. Null for trades. */
+  taxWithheld: number | null;
+  taxPtaxRate: number | null;
+  taxWithheldBrl: number | null;
 }
 
 export interface MissingRate {
@@ -87,20 +107,31 @@ export interface TaxTotals {
   prevYearCostBrl: number;
   /** Gains minus losses; negative in a losing year. */
   salesNetGainBrl: number;
-  salesTaxBrl: number | null;
   dividendsGrossBrl: number;
   taxWithheldBrl: number;
-  dividendsTaxBrl: number | null;
   foreignTaxCreditBrl: number | null;
-  dividendsTaxOwedBrl: number | null;
-  /** On sales and dividends together, after the foreign tax credit. */
+  /** Sum of the assets' results: losses offset any foreign income. */
+  resultBrl: number | null;
+  /** Unused losses of earlier years, from 2024 on, as a positive number. */
+  previousLossesBrl: number | null;
+  /** `resultBrl` minus `previousLossesBrl`, never below zero. */
+  taxableBrl: number | null;
   taxOwedBrl: number | null;
+  lossCarriedForwardBrl: number | null;
+}
+
+/** A transaction whose money may have arrived in the following year. */
+export interface YearEndTransaction {
+  symbol: string;
+  date: Date;
+  type: TransactionType;
 }
 
 export interface TaxReport {
   assets: AssetSummary[];
   capitalGains: CapitalGainEvent[];
   dividends: DividendSummary[];
+  assetResults: AssetTaxResult[];
   totals: TaxTotals;
   /** The rate and result of every conversion of the base year. */
   ptaxHistory: PtaxEvent[];
@@ -108,6 +139,8 @@ export interface TaxReport {
   missingRates: MissingRate[];
   /** Up to the end of the base year; earlier ones also affect balances. */
   uncoveredSales: UncoveredSale[];
+  /** From the end of the base year and of the year before it. */
+  yearEndTransactions: YearEndTransaction[];
 }
 
 /** BRL per unit of foreign currency. */
@@ -122,27 +155,40 @@ interface TrackedAsset {
   prevYearCost: number;
 }
 
+/** What one asset earned in one year, in BRL. */
+interface AssetIncome {
+  salesGain: number;
+  dividends: number;
+  foreignTax: number;
+}
+
 /**
  * Yearly report for the Brazilian income tax return, in BRL. Expects the
- * transactions of non-BRL accounts up to the end of `baseYear`.
+ * transactions of non-BRL accounts up to the end of `baseYear`. Tax withheld
+ * from `refundableSymbols` can be recovered abroad, so it gives no credit.
  */
 export function buildTaxReport<T extends LedgerEntry>(
   baseYear: number,
   transactions: readonly T[],
   rateFor: (transaction: T) => PtaxQuote | null,
+  refundableSymbols: ReadonlySet<string> = new Set(),
 ): TaxReport {
-  const ledger = sortLedger(transactions).map((tx) => ({
-    tx,
-    rate: pickRate(tx.type, rateFor(tx)),
-    inBaseYear: tx.date.getUTCFullYear() === baseYear,
-  }));
+  const ledger = sortLedger(transactions).map((tx) => {
+    const year = tx.date.getUTCFullYear();
+    return {
+      tx,
+      quote: rateFor(tx),
+      year,
+      // Earlier years of the annual regime can leave losses to carry forward.
+      hasIncome: year === baseYear || year >= FIRST_ANNUAL_TAX_YEAR,
+    };
+  });
 
-  // Sales and dividends from earlier years are never converted, so a missing
-  // rate matters only for purchases and for the base year.
+  // Older sales and dividends are never converted, so they need no rate.
   const missingRates = ledger
     .filter(
-      ({ tx, rate, inBaseYear }) =>
-        rate === null && (tx.type === "BUY" || inBaseYear),
+      ({ tx, quote, hasIncome }) =>
+        quote === null && (tx.type === "BUY" || hasIncome),
     )
     .map(({ tx }) => ({
       symbol: tx.symbol,
@@ -154,15 +200,23 @@ export function buildTaxReport<T extends LedgerEntry>(
 
   const assets = new Map<string, TrackedAsset>();
   const dividends = new Map<string, DividendSummary>();
+  const incomeByYear = new Map<number, Map<string, AssetIncome>>();
   const capitalGains: CapitalGainEvent[] = [];
   const uncoveredSales: UncoveredSale[] = [];
-  const isTaxedAnnually = baseYear >= FIRST_ANNUAL_TAX_YEAR;
   const ptaxHistory: PtaxEvent[] = [];
 
-  for (const { tx, rate: knownRate, inBaseYear } of ledger) {
+  for (const { tx, quote, year, hasIncome } of ledger) {
     if (omittedSymbols.has(tx.symbol)) continue;
-    // Null only for the earlier sales and dividends that are never converted.
-    const rate = knownRate ?? 0;
+    const inBaseYear = year === baseYear;
+    // Null only for the older sales and dividends that are never converted.
+    const rate = quote ? pickRate(tx.type, year, quote) : 0;
+    const taxRate = quote?.buy ?? 0;
+    const getIncome = () =>
+      getOrCreate(
+        getOrCreate(incomeByYear, year, () => new Map<string, AssetIncome>()),
+        tx.symbol,
+        () => ({ salesGain: 0, dividends: 0, foreignTax: 0 }),
+      );
 
     if (tx.type !== "DIVIDEND") {
       const asset = getOrCreate(assets, tx.symbol, () => ({
@@ -181,71 +235,156 @@ export function buildTaxReport<T extends LedgerEntry>(
       clearIfSoldOut(asset.position);
 
       if (!inBaseYear) asset.prevYearCost = asset.position.cost;
-      else if (tx.type === "SELL") {
-        capitalGains.push(
-          toCapitalGain(tx, rate, isUncovered ? null : releasedCost),
-        );
+      if (tx.type === "SELL" && hasIncome) {
+        const gain = toCapitalGain(tx, rate, isUncovered ? null : releasedCost);
+        getIncome().salesGain += gain.gainLossBrl ?? 0;
+        if (inBaseYear) capitalGains.push(gain);
       }
-    } else if (inBaseYear) {
-      const { currency } = tx.account;
-      const total = getOrCreate(dividends, `${tx.symbol}|${currency}`, () =>
-        emptyDividend(tx.symbol, currency, isTaxedAnnually),
-      );
-      addDividend(total, tx, rate);
+    } else if (hasIncome) {
+      const gross = foreignValue(tx);
+      const income = getIncome();
+      income.dividends += gross * rate;
+      income.foreignTax += withheldTax(tx) * taxRate;
+      if (inBaseYear) {
+        const { currency } = tx.account;
+        const total = getOrCreate(dividends, `${tx.symbol}|${currency}`, () =>
+          emptyDividend(tx.symbol, currency),
+        );
+        addDividend(total, tx, rate, taxRate);
+      }
     }
 
-    if (inBaseYear) ptaxHistory.push(toPtaxEvent(tx, rate));
+    if (inBaseYear) ptaxHistory.push(toPtaxEvent(tx, rate, taxRate));
+  }
+
+  const resultsOf = (year: number) =>
+    [...(incomeByYear.get(year) ?? [])]
+      .map(([symbol, income]) =>
+        toAssetResult(symbol, income, year, refundableSymbols.has(symbol)),
+      )
+      .sort(bySymbol);
+
+  let previousLosses = 0;
+  for (let year = FIRST_ANNUAL_TAX_YEAR; year < baseYear; year++) {
+    const { lossCarriedForward } = settleYear(resultsOf(year), previousLosses);
+    previousLosses = lossCarriedForward;
   }
 
   const assetSummaries = summarizeAssets(assets);
-  const dividendSummaries = [...dividends.values()].sort(
-    (a, b) => bySymbol(a, b) || a.currency.localeCompare(b.currency),
-  );
+  const assetResults = resultsOf(baseYear);
   return {
     assets: assetSummaries,
     capitalGains,
-    dividends: dividendSummaries,
-    totals: sumTotals(
-      assetSummaries,
-      capitalGains,
-      dividendSummaries,
-      isTaxedAnnually,
+    dividends: [...dividends.values()].sort(
+      (a, b) => bySymbol(a, b) || a.currency.localeCompare(b.currency),
     ),
+    assetResults,
+    totals: {
+      costBrl: sumOf(assetSummaries, (asset) => asset.totalCostBrl),
+      prevYearCostBrl: sumOf(
+        assetSummaries,
+        (asset) => asset.prevYearTotalCostBrl,
+      ),
+      salesNetGainBrl: sumOf(assetResults, (asset) => asset.salesGainBrl),
+      dividendsGrossBrl: sumOf(assetResults, (asset) => asset.dividendsBrl),
+      taxWithheldBrl: sumOf(assetResults, (asset) => asset.foreignTaxBrl),
+      ...taxTotals(baseYear, assetResults, previousLosses),
+    },
     ptaxHistory,
     missingRates,
     uncoveredSales,
+    yearEndTransactions: ledger
+      .filter(({ tx, year }) => year >= baseYear - 1 && mayArriveNextYear(tx))
+      .map(({ tx: { symbol, date, type } }) => ({ symbol, date, type })),
   };
 }
 
-/** Losses offset gains of the same year, so sales are taxed only as a total. */
-function sumTotals(
-  assets: readonly AssetSummary[],
-  capitalGains: readonly CapitalGainEvent[],
-  dividends: readonly DividendSummary[],
-  isTaxedAnnually: boolean,
-): TaxTotals {
-  const salesNetGainBrl = sumOf(capitalGains, (gain) => gain.gainLossBrl);
-  const salesTaxBrl = Math.max(salesNetGainBrl, 0) * TAX_RATE;
-  const dividendsTaxOwedBrl = sumOf(dividends, (item) => item.taxOwedBrl);
-  const ifTaxed = (value: number) => (isTaxedAnnually ? value : null);
-
+function toAssetResult(
+  symbol: string,
+  { salesGain, dividends, foreignTax }: AssetIncome,
+  year: number,
+  isWithholdingRefundable: boolean,
+): AssetTaxResult {
+  const income = salesGain + dividends;
+  const tax = Math.max(income, 0) * TAX_RATE;
+  const credit = isWithholdingRefundable ? 0 : Math.min(foreignTax, tax);
+  const isTaxed = year >= FIRST_ANNUAL_TAX_YEAR;
+  // The part of the income whose tax the credit already pays leaves the base.
+  const result =
+    income > 0 && credit === tax ? 0 : income - credit / TAX_RATE;
   return {
-    costBrl: sumOf(assets, (asset) => asset.totalCostBrl),
-    prevYearCostBrl: sumOf(assets, (asset) => asset.prevYearTotalCostBrl),
-    salesNetGainBrl,
-    salesTaxBrl: ifTaxed(salesTaxBrl),
-    dividendsGrossBrl: sumOf(dividends, (item) => item.grossBrl),
-    taxWithheldBrl: sumOf(dividends, (item) => item.taxWithheldBrl),
-    dividendsTaxBrl: ifTaxed(sumOf(dividends, (item) => item.taxBrl)),
-    foreignTaxCreditBrl: ifTaxed(
-      sumOf(dividends, (item) => item.foreignTaxCreditBrl),
-    ),
-    dividendsTaxOwedBrl: ifTaxed(dividendsTaxOwedBrl),
-    taxOwedBrl: ifTaxed(salesTaxBrl + dividendsTaxOwedBrl),
+    symbol,
+    salesGainBrl: salesGain,
+    dividendsBrl: dividends,
+    incomeBrl: income,
+    foreignTaxBrl: foreignTax,
+    isWithholdingRefundable,
+    taxBrl: isTaxed ? tax : null,
+    foreignTaxCreditBrl: isTaxed ? credit : null,
+    resultBrl: isTaxed ? result : null,
   };
 }
 
-/** Unknown values are skipped; `uncoveredSales` and null totals reveal them. */
+/** Results of all assets offset each other, and then earlier losses apply. */
+function settleYear(
+  results: readonly AssetTaxResult[],
+  previousLosses: number,
+) {
+  const result = sumOf(results, (asset) => asset.resultBrl);
+  const balance = result - previousLosses;
+  return {
+    result,
+    taxable: Math.max(balance, 0),
+    lossCarriedForward: Math.max(-balance, 0),
+  };
+}
+
+function taxTotals(
+  baseYear: number,
+  results: readonly AssetTaxResult[],
+  previousLosses: number,
+) {
+  if (baseYear < FIRST_ANNUAL_TAX_YEAR) {
+    return {
+      foreignTaxCreditBrl: null,
+      resultBrl: null,
+      previousLossesBrl: null,
+      taxableBrl: null,
+      taxOwedBrl: null,
+      lossCarriedForwardBrl: null,
+    };
+  }
+  const { result, taxable, lossCarriedForward } = settleYear(
+    results,
+    previousLosses,
+  );
+  return {
+    foreignTaxCreditBrl: sumOf(results, (asset) => asset.foreignTaxCreditBrl),
+    resultBrl: result,
+    previousLossesBrl: previousLosses,
+    taxableBrl: taxable,
+    taxOwedBrl: taxable * TAX_RATE,
+    lossCarriedForwardBrl: lossCarriedForward,
+  };
+}
+
+/**
+ * Income is taxed in the year it is received. Sales can take two business days
+ * to settle. Imported dividends carry the ex-date, up to weeks before payment.
+ */
+function mayArriveNextYear({ type, date }: LedgerEntry): boolean {
+  if (date.getUTCMonth() !== 11) return false;
+  if (type === "DIVIDEND") return true;
+  if (type !== "SELL") return false;
+
+  let settlement = date;
+  for (let businessDays = 0; businessDays < 2; ) {
+    settlement = addDays(settlement, 1);
+    if (settlement.getUTCDay() % 6 !== 0) businessDays++;
+  }
+  return settlement.getUTCFullYear() > date.getUTCFullYear();
+}
+
 function sumOf<T>(
   items: readonly T[],
   pick: (item: T) => number | null,
@@ -254,15 +393,16 @@ function sumOf<T>(
 }
 
 /**
- * The project's rule, from section 4 of TAX_INSTRUCTIONS.md: purchases are
- * converted at the PTAX sell rate, sale proceeds and dividends at the buy rate.
+ * Lei 14.754/2023, art. 15: the PTAX sell rate for every amount except foreign
+ * tax, which uses the buy rate (art. 4, § 2). Before 2024, sales and dividends
+ * used the buy rate.
  */
 function pickRate(
   type: TransactionType,
-  quote: PtaxQuote | null,
-): number | null {
-  if (!quote) return null;
-  return type === "BUY" ? quote.sell : quote.buy;
+  year: number,
+  { buy, sell }: PtaxQuote,
+): number {
+  return type === "BUY" || year >= FIRST_ANNUAL_TAX_YEAR ? sell : buy;
 }
 
 /** Selling more than is recorded must not carry a negative position forward. */
@@ -280,8 +420,18 @@ function foreignValue(tx: LedgerEntry): number {
   return gross;
 }
 
-function toPtaxEvent(tx: LedgerEntry, rate: number): PtaxEvent {
+/** In the account currency. */
+function withheldTax(tx: LedgerEntry): number {
+  return foreignValue(tx) * (tx.nraTax ?? 0);
+}
+
+function toPtaxEvent(
+  tx: LedgerEntry,
+  rate: number,
+  taxRate: number,
+): PtaxEvent {
   const amount = foreignValue(tx);
+  const taxWithheld = tx.type === "DIVIDEND" ? withheldTax(tx) : null;
   return {
     date: tx.date,
     type: tx.type,
@@ -290,6 +440,9 @@ function toPtaxEvent(tx: LedgerEntry, rate: number): PtaxEvent {
     amount,
     ptaxRate: rate,
     brlValue: amount * rate,
+    taxWithheld,
+    taxPtaxRate: taxWithheld === null ? null : taxRate,
+    taxWithheldBrl: taxWithheld === null ? null : taxWithheld * taxRate,
   };
 }
 
@@ -309,12 +462,7 @@ function toCapitalGain(
   };
 }
 
-function emptyDividend(
-  symbol: string,
-  currency: string,
-  isTaxedAnnually: boolean,
-): DividendSummary {
-  const tax = isTaxedAnnually ? 0 : null;
+function emptyDividend(symbol: string, currency: string): DividendSummary {
   return {
     symbol,
     currency,
@@ -322,33 +470,21 @@ function emptyDividend(
     grossBrl: 0,
     taxWithheld: 0,
     taxWithheldBrl: 0,
-    taxBrl: tax,
-    foreignTaxCreditBrl: tax,
-    taxOwedBrl: tax,
   };
 }
 
-/** The credit is limited per dividend: an excess cannot cover another one. */
-function addDividend(total: DividendSummary, tx: LedgerEntry, rate: number) {
+function addDividend(
+  total: DividendSummary,
+  tx: LedgerEntry,
+  rate: number,
+  taxRate: number,
+) {
   const gross = foreignValue(tx);
-  const withheld = gross * (tx.nraTax ?? 0);
+  const taxWithheld = withheldTax(tx);
   total.gross += gross;
   total.grossBrl += gross * rate;
-  total.taxWithheld += withheld;
-  total.taxWithheldBrl += withheld * rate;
-  if (
-    total.taxBrl === null ||
-    total.foreignTaxCreditBrl === null ||
-    total.taxOwedBrl === null
-  ) {
-    return;
-  }
-
-  const tax = gross * rate * TAX_RATE;
-  const credit = Math.min(withheld * rate, tax);
-  total.taxBrl += tax;
-  total.foreignTaxCreditBrl += credit;
-  total.taxOwedBrl += tax - credit;
+  total.taxWithheld += taxWithheld;
+  total.taxWithheldBrl += taxWithheld * taxRate;
 }
 
 /** Assets held at the end of either the base year or the year before it. */
@@ -375,7 +511,7 @@ function bySymbol(a: { symbol: string }, b: { symbol: string }): number {
   return a.symbol.localeCompare(b.symbol);
 }
 
-function getOrCreate<V>(map: Map<string, V>, key: string, create: () => V): V {
+function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
   let value = map.get(key);
   if (value === undefined) {
     value = create();

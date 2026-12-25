@@ -14,10 +14,12 @@ import {
   FIRST_ANNUAL_TAX_YEAR,
   type MissingRate,
   type UncoveredSale,
+  type YearEndTransaction,
 } from "@/domain/tax/tax-report";
 import { formatCurrency } from "@/lib/format";
 import { getTaxReport } from "@/services/tax-report";
 import { Children, type ReactNode } from "react";
+import { RefundableCheckbox } from "./refundable-checkbox";
 import { YearSelector } from "./year-selector";
 
 export default async function ReportsPage(props: {
@@ -46,6 +48,7 @@ export default async function ReportsPage(props: {
       <div className="flex flex-col gap-8 pb-12">
         <MissingRatesWarning missingRates={data.missingRates} />
         <UncoveredSalesWarning uncoveredSales={data.uncoveredSales} />
+        <YearEndNote baseYear={baseYear} transactions={data.yearEndTransactions} />
 
         {/* RESUMO POR ATIVO */}
         <ReportTable
@@ -126,9 +129,6 @@ export default async function ReportsPage(props: {
             { label: "Imposto Retido no Exterior (moeda original)", numeric: true },
             { label: "Imposto Retido no Exterior (BRL)", numeric: true },
             { label: "Valor Líquido (BRL)", numeric: true },
-            { label: "Imposto no Brasil (15%) (BRL)", numeric: true },
-            { label: "Crédito do Exterior (BRL)", numeric: true },
-            { label: "Imposto a Pagar (BRL)", numeric: true },
           ]}
           emptyMessage="Nenhum dividendo recebido no ano-base."
         >
@@ -140,9 +140,6 @@ export default async function ReportsPage(props: {
               <TableCell className="text-right text-rose-600">{formatCurrency(div.taxWithheld, div.currency)}</TableCell>
               <TableCell className="text-right text-rose-600">{formatBRL(div.taxWithheldBrl)}</TableCell>
               <TableCell className="text-right font-medium text-emerald-600">{formatBRL(div.grossBrl - div.taxWithheldBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(div.taxBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(div.foreignTaxCreditBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(div.taxOwedBrl)}</TableCell>
             </TableRow>
           ))}
           {data.dividends.length > 0 && (
@@ -152,12 +149,52 @@ export default async function ReportsPage(props: {
               <TableCell />
               <TableCell className="text-right">{formatBRL(totals.taxWithheldBrl)}</TableCell>
               <TableCell className="text-right">{formatBRL(totals.dividendsGrossBrl - totals.taxWithheldBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(totals.dividendsTaxBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(totals.foreignTaxCreditBrl)}</TableCell>
-              <TableCell className="text-right">{formatBRL(totals.dividendsTaxOwedBrl)}</TableCell>
             </TableRow>
           )}
         </ReportTable>
+
+        {/* APURAÇÃO DO IMPOSTO */}
+        <ReportTable
+          title="Apuração do Imposto por Ativo – Lei 14.754/2023"
+          columns={[
+            { label: "Ativo" },
+            { label: "Rendimento ou Perda (BRL)", numeric: true },
+            { label: "Imposto Pago no Exterior (BRL)", numeric: true },
+            { label: "Retenção Reembolsável" },
+            { label: "Imposto (15%) (BRL)", numeric: true },
+            { label: "Crédito do Exterior (BRL)", numeric: true },
+            { label: "Base de Cálculo (BRL)", numeric: true },
+          ]}
+          emptyMessage="Nenhuma venda ou dividendo no ano-base."
+        >
+          {data.assetResults.map((asset) => (
+            <TableRow key={asset.symbol}>
+              <TableCell className="font-medium">{asset.symbol}</TableCell>
+              <TableCell className={`text-right ${gainColor(asset.incomeBrl)}`}>{formatBRL(asset.incomeBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(asset.foreignTaxBrl)}</TableCell>
+              <TableCell>
+                {(asset.foreignTaxBrl > 0 || asset.isWithholdingRefundable) && (
+                  <RefundableCheckbox symbol={asset.symbol} isRefundable={asset.isWithholdingRefundable} />
+                )}
+              </TableCell>
+              <TableCell className="text-right">{formatBRL(asset.taxBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(asset.foreignTaxCreditBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(asset.resultBrl)}</TableCell>
+            </TableRow>
+          ))}
+          {data.assetResults.length > 0 && (
+            <TableRow className="font-bold bg-muted/50">
+              <TableCell colSpan={5}>RESULTADO DO ANO</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.foreignTaxCreditBrl)}</TableCell>
+              <TableCell className="text-right">{formatBRL(totals.resultBrl)}</TableCell>
+            </TableRow>
+          )}
+        </ReportTable>
+        <p className="-mt-6 text-xs text-muted-foreground">
+          Marque &quot;Retenção Reembolsável&quot; quando o imposto retido puder
+          ser recuperado no exterior, como em ETFs de títulos do Tesouro dos
+          EUA. Ele não gera crédito no Brasil. A marcação vale para todos os anos.
+        </p>
 
         {/* RESUMO FINAL */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -176,7 +213,7 @@ export default async function ReportsPage(props: {
               <p className="text-xs text-muted-foreground mt-1">
                 {totals.taxOwedBrl === null
                   ? `Não calculado: a Lei 14.754/2023 vale a partir de ${FIRST_ANNUAL_TAX_YEAR}`
-                  : `Vendas: ${formatBRL(totals.salesTaxBrl)} · Dividendos: ${formatBRL(totals.dividendsTaxOwedBrl)}. Não desconta prejuízos de anos anteriores.`}
+                  : `15% de ${formatBRL(totals.taxableBrl)}. Prejuízo de anos anteriores: ${formatBRL(totals.previousLossesBrl)} · A compensar nos próximos: ${formatBRL(totals.lossCarriedForwardBrl)}`}
               </p>
             </CardContent>
           </Card>
@@ -280,6 +317,29 @@ function UncoveredSalesWarning({
       vendas são desconhecidos e ficaram fora dos totais. O saldo desses ativos
       também pode estar errado.
     </ReportWarning>
+  );
+}
+
+/** Not an error: these dates may be right, but the app cannot tell. */
+function YearEndNote({
+  baseYear,
+  transactions,
+}: {
+  baseYear: number;
+  transactions: YearEndTransaction[];
+}) {
+  if (transactions.length === 0) return null;
+  return (
+    <div role="note" className="rounded-lg border bg-muted px-4 py-3 text-sm">
+      <p className="font-medium">
+        Confira operações de dezembro de {baseYear - 1} e {baseYear}
+      </p>
+      <p className="mt-1">
+        Dividendos e vendas de <strong>{symbolList(transactions)}</strong> foram
+        contados no ano da data registrada. Se o dinheiro chegou só em janeiro,
+        pertencem ao ano seguinte. Dividendos importados usam a data ex.
+      </p>
+    </div>
   );
 }
 

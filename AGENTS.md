@@ -58,8 +58,9 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
 - **Prices** are adjusted for splits but not for dividends. Dividends are
   separate transactions, so adjusted closes would count them twice.
 - **Dates** are midnight UTC. Use `domain/dates.ts` and the `getUTC*` methods.
-- **PTAX** (tax report): purchases use the sell rate, sales and dividends the
-  buy rate. See `TAX_INSTRUCTIONS.md` before changing `domain/tax/`.
+- **PTAX** (tax report): purchases, sales and dividends use the sell rate, and
+  tax withheld abroad the buy rate. See `TAX_INSTRUCTIONS.md` before changing
+  `domain/tax/`.
 - **Update schemas carry no defaults**, because Zod's `partial()` keeps them
   and an edit would overwrite stored values.
 

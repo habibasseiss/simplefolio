@@ -151,7 +151,8 @@ export const SymbolScalarFieldEnum = {
   name: 'name',
   exchange: 'exchange',
   instrumentType: 'instrumentType',
-  instrumentProvider: 'instrumentProvider'
+  instrumentProvider: 'instrumentProvider',
+  withholdingRefundable: 'withholdingRefundable'
 } as const
 
 export type SymbolScalarFieldEnum = (typeof SymbolScalarFieldEnum)[keyof typeof SymbolScalarFieldEnum]

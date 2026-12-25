@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findAccountById, findAccounts } from "@/data/accounts";
 import { FxRateTable, loadPtaxRates } from "@/data/fx-rates";
 import { findPrices } from "@/data/prices";
-import { findSymbolNames } from "@/data/symbols";
+import { findRefundableSymbols, findSymbolNames } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
 import {
   getAgentPortfolio,
@@ -244,6 +244,7 @@ describe("getAgentTaxReport", () => {
 
   beforeEach(() => {
     vi.mocked(loadPtaxRates).mockResolvedValue(new FxRateTable([]));
+    vi.mocked(findRefundableSymbols).mockResolvedValue(new Set());
   });
 
   it("reports the last full year by default, with the page's figures", async () => {
@@ -274,13 +275,16 @@ describe("getAgentTaxReport", () => {
       currency: "BRL",
       isComplete: true,
       warnings: [],
-      totals: { salesNetGainBrl: 2450, taxOwedBrl: 367.5 },
+      totals: { salesNetGainBrl: 2550, previousLossesBrl: 0 },
       assets: [{ symbol: "VT", quantity: 5, totalCostBrl: 2550 }],
-      sales: [{ date: "2025-03-01", symbol: "VT", gainLossBrl: 2450 }],
-      dividends: [{ symbol: "VT", currency: "USD", gross: 20, taxOwedBrl: 0 }],
+      sales: [{ date: "2025-03-01", symbol: "VT", gainLossBrl: 2550 }],
+      dividends: [{ symbol: "VT", currency: "USD", gross: 20, taxWithheldBrl: 30 }],
+      assetResults: [{ symbol: "VT", incomeBrl: 2652, foreignTaxCreditBrl: 30 }],
       missingRates: [],
       uncoveredSales: [],
+      yearEndTransactions: [],
     });
+    expect(report.totals.taxOwedBrl).toBeCloseTo(2652 * 0.15 - 30);
     expect(report.conversions).toHaveLength(3);
     expect(report.conversions[0]).toEqual({
       date: "2025-02-01",
@@ -290,6 +294,25 @@ describe("getAgentTaxReport", () => {
       amount: 1000,
       ptaxRate: 5.1,
       brlValue: 5100,
+      taxWithheld: null,
+      taxPtaxRate: null,
+      taxWithheldBrl: null,
+    });
+  });
+
+  it("warns about transactions that may belong to the next year", async () => {
+    vi.mocked(findTransactions).mockResolvedValue([
+      row({ type: "DIVIDEND", date: new Date("2025-12-22"), fxSnapshots }),
+    ]);
+
+    const report = await getAgentTaxReport("default", { year: 2025 }, asOf);
+
+    expect(report).toMatchObject({
+      isComplete: true,
+      warnings: [expect.stringMatching(/December.*VT/)],
+      yearEndTransactions: [
+        { symbol: "VT", date: "2025-12-22", type: "DIVIDEND" },
+      ],
     });
   });
 

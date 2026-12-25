@@ -99,29 +99,37 @@ What the figures mean:
   transaction's date, not today's rate, so they don't match the overview.
 - `assets` is for "Bens e Direitos": quantity and average cost on December 31
   of `baseYear`, and the cost a year earlier. It is cost, not market value.
-- `sales` lists each sale after fees. There is no tax per sale: losses offset
-  gains first, giving `salesNetGainBrl`. `salesTaxBrl` is 15% of it, or 0 in a
-  losing year.
+- `sales` lists each sale after fees. There is no tax per sale.
 - `dividends` has one entry per symbol and currency. `gross` and `taxWithheld`
-  are in that `currency`. `taxBrl` is 15% of the gross amount.
-  `foreignTaxCreditBrl` is the withheld tax that can be used, limited to the
-  15% of each dividend. `taxOwedBrl` is the rest.
-- `totals.taxOwedBrl` adds the tax on sales and dividends.
+  are in that `currency`.
+- `assetResults` shows how the tax is calculated, following the Brazilian tax
+  authority's IRPF 2026 program. `incomeBrl` is gains minus losses plus
+  dividends. `foreignTaxCreditBrl` is the withheld tax that can be used, up to
+  15% of that income. `resultBrl` is what remains to be taxed after the credit,
+  or the asset's loss if negative.
+- `isWithholdingRefundable` is set by the user on the Reports page, for tax that
+  can be recovered abroad. It gives no credit.
+- In `totals`, `resultBrl` adds up all assets, so losses offset gains and
+  dividends. Subtracting `previousLossesBrl` gives `taxableBrl`, and
+  `taxOwedBrl` is 15% of it. `lossCarriedForwardBrl` can be used next year.
 - Tax fields are `null` before 2024, when other rules applied. Never apply 15%
   to those years yourself.
 - `conversions` shows the PTAX rate behind each figure of the year.
 
 Limits to mention when they affect the answer:
 
-- Losses offset only gains on sales of the same year. The report does not use
-  them against dividends or carry them to later years, although Lei 14.754/2023
-  (art. 9) allows both, so the tax owed can be lower.
-- Sales and dividends use the PTAX buy rate. IN RFB 2.180/2024 (art. 57) sets
-  the sell rate, which gives slightly higher amounts.
-- Rates and years follow the recorded date. Imported dividends are recorded on
-  the ex-date, which comes before the payment, sometimes in the previous year.
-- The credit assumes that the foreign tax is creditable in Brazil and cannot be
-  refunded abroad.
+- Rates and years follow the recorded date, and imported dividends are recorded
+  on the ex-date. `yearEndTransactions` lists December dividends and sales whose
+  money may have arrived in January, which would move them to the next year.
+  Ask the user to check the payment dates, but don't suggest changing a
+  dividend's date: the next import could add it again.
+- `previousLossesBrl` comes only from sales recorded in the app since 2024. It
+  may differ from the losses in the user's tax returns.
+- The credit assumes that the foreign tax can be credited in Brazil, unless the
+  asset is marked as refundable. Funds that pay mostly US interest, such as
+  Treasury bill ETFs, probably need that mark.
+- The law is unclear on whether a dividend's excess credit can cover a gain on
+  the same asset. The report allows it, as the IRPF program does.
 - It covers only what is recorded: not interest on cash, for example.
 
 It is an estimate, not professional tax advice. Say so, and suggest that the

@@ -88,9 +88,12 @@ model FxRateHistory {
 // Cached instrument metadata.
 // Populated whenever a user selects a symbol via the search combobox or adds a bond transaction.
 model Symbol {
-  ticker             String  @id
-  name               String?
-  exchange           String?
-  instrumentType     String  @default("EQUITY") // "EQUITY" | "BOND"
-  instrumentProvider String  @default("YAHOO") // "YAHOO" | "TESOURO"
+  ticker                String  @id
+  name                  String?
+  exchange              String?
+  instrumentType        String  @default("EQUITY") // "EQUITY" | "BOND"
+  instrumentProvider    String  @default("YAHOO") // "YAHOO" | "TESOURO"
+  // Tax withheld from its dividends can be recovered abroad (e.g. US Treasury
+  // bill ETFs), so it gives no tax credit in Brazil. Set on the Reports page.
+  withholdingRefundable Boolean @default(false)
 }

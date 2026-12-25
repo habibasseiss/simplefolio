@@ -30,6 +30,7 @@ export type SymbolMinAggregateOutputType = {
   exchange: string | null
   instrumentType: string | null
   instrumentProvider: string | null
+  withholdingRefundable: boolean | null
 }
 
 export type SymbolMaxAggregateOutputType = {
@@ -38,6 +39,7 @@ export type SymbolMaxAggregateOutputType = {
   exchange: string | null
   instrumentType: string | null
   instrumentProvider: string | null
+  withholdingRefundable: boolean | null
 }
 
 export type SymbolCountAggregateOutputType = {
@@ -46,6 +48,7 @@ export type SymbolCountAggregateOutputType = {
   exchange: number
   instrumentType: number
   instrumentProvider: number
+  withholdingRefundable: number
   _all: number
 }
 
@@ -56,6 +59,7 @@ export type SymbolMinAggregateInputType = {
   exchange?: true
   instrumentType?: true
   instrumentProvider?: true
+  withholdingRefundable?: true
 }
 
 export type SymbolMaxAggregateInputType = {
@@ -64,6 +68,7 @@ export type SymbolMaxAggregateInputType = {
   exchange?: true
   instrumentType?: true
   instrumentProvider?: true
+  withholdingRefundable?: true
 }
 
 export type SymbolCountAggregateInputType = {
@@ -72,6 +77,7 @@ export type SymbolCountAggregateInputType = {
   exchange?: true
   instrumentType?: true
   instrumentProvider?: true
+  withholdingRefundable?: true
   _all?: true
 }
 
@@ -153,6 +159,7 @@ export type SymbolGroupByOutputType = {
   exchange: string | null
   instrumentType: string
   instrumentProvider: string
+  withholdingRefundable: boolean
   _count: SymbolCountAggregateOutputType | null
   _min: SymbolMinAggregateOutputType | null
   _max: SymbolMaxAggregateOutputType | null
@@ -182,6 +189,7 @@ export type SymbolWhereInput = {
   exchange?: Prisma.StringNullableFilter<"Symbol"> | string | null
   instrumentType?: Prisma.StringFilter<"Symbol"> | string
   instrumentProvider?: Prisma.StringFilter<"Symbol"> | string
+  withholdingRefundable?: Prisma.BoolFilter<"Symbol"> | boolean
 }
 
 export type SymbolOrderByWithRelationInput = {
@@ -190,6 +198,7 @@ export type SymbolOrderByWithRelationInput = {
   exchange?: Prisma.SortOrderInput | Prisma.SortOrder
   instrumentType?: Prisma.SortOrder
   instrumentProvider?: Prisma.SortOrder
+  withholdingRefundable?: Prisma.SortOrder
 }
 
 export type SymbolWhereUniqueInput = Prisma.AtLeast<{
@@ -201,6 +210,7 @@ export type SymbolWhereUniqueInput = Prisma.AtLeast<{
   exchange?: Prisma.StringNullableFilter<"Symbol"> | string | null
   instrumentType?: Prisma.StringFilter<"Symbol"> | string
   instrumentProvider?: Prisma.StringFilter<"Symbol"> | string
+  withholdingRefundable?: Prisma.BoolFilter<"Symbol"> | boolean
 }, "ticker">
 
 export type SymbolOrderByWithAggregationInput = {
@@ -209,6 +219,7 @@ export type SymbolOrderByWithAggregationInput = {
   exchange?: Prisma.SortOrderInput | Prisma.SortOrder
   instrumentType?: Prisma.SortOrder
   instrumentProvider?: Prisma.SortOrder
+  withholdingRefundable?: Prisma.SortOrder
   _count?: Prisma.SymbolCountOrderByAggregateInput
   _max?: Prisma.SymbolMaxOrderByAggregateInput
   _min?: Prisma.SymbolMinOrderByAggregateInput
@@ -223,6 +234,7 @@ export type SymbolScalarWhereWithAggregatesInput = {
   exchange?: Prisma.StringNullableWithAggregatesFilter<"Symbol"> | string | null
   instrumentType?: Prisma.StringWithAggregatesFilter<"Symbol"> | string
   instrumentProvider?: Prisma.StringWithAggregatesFilter<"Symbol"> | string
+  withholdingRefundable?: Prisma.BoolWithAggregatesFilter<"Symbol"> | boolean
 }
 
 export type SymbolCreateInput = {
@@ -231,6 +243,7 @@ export type SymbolCreateInput = {
   exchange?: string | null
   instrumentType?: string
   instrumentProvider?: string
+  withholdingRefundable?: boolean
 }
 
 export type SymbolUncheckedCreateInput = {
@@ -239,6 +252,7 @@ export type SymbolUncheckedCreateInput = {
   exchange?: string | null
   instrumentType?: string
   instrumentProvider?: string
+  withholdingRefundable?: boolean
 }
 
 export type SymbolUpdateInput = {
@@ -247,6 +261,7 @@ export type SymbolUpdateInput = {
   exchange?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   instrumentType?: Prisma.StringFieldUpdateOperationsInput | string
   instrumentProvider?: Prisma.StringFieldUpdateOperationsInput | string
+  withholdingRefundable?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type SymbolUncheckedUpdateInput = {
@@ -255,6 +270,7 @@ export type SymbolUncheckedUpdateInput = {
   exchange?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   instrumentType?: Prisma.StringFieldUpdateOperationsInput | string
   instrumentProvider?: Prisma.StringFieldUpdateOperationsInput | string
+  withholdingRefundable?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type SymbolCreateManyInput = {
@@ -263,6 +279,7 @@ export type SymbolCreateManyInput = {
   exchange?: string | null
   instrumentType?: string
   instrumentProvider?: string
+  withholdingRefundable?: boolean
 }
 
 export type SymbolUpdateManyMutationInput = {
@@ -271,6 +288,7 @@ export type SymbolUpdateManyMutationInput = {
   exchange?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   instrumentType?: Prisma.StringFieldUpdateOperationsInput | string
   instrumentProvider?: Prisma.StringFieldUpdateOperationsInput | string
+  withholdingRefundable?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type SymbolUncheckedUpdateManyInput = {
@@ -279,6 +297,7 @@ export type SymbolUncheckedUpdateManyInput = {
   exchange?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   instrumentType?: Prisma.StringFieldUpdateOperationsInput | string
   instrumentProvider?: Prisma.StringFieldUpdateOperationsInput | string
+  withholdingRefundable?: Prisma.BoolFieldUpdateOperationsInput | boolean
 }
 
 export type SymbolCountOrderByAggregateInput = {
@@ -287,6 +306,7 @@ export type SymbolCountOrderByAggregateInput = {
   exchange?: Prisma.SortOrder
   instrumentType?: Prisma.SortOrder
   instrumentProvider?: Prisma.SortOrder
+  withholdingRefundable?: Prisma.SortOrder
 }
 
 export type SymbolMaxOrderByAggregateInput = {
@@ -295,6 +315,7 @@ export type SymbolMaxOrderByAggregateInput = {
   exchange?: Prisma.SortOrder
   instrumentType?: Prisma.SortOrder
   instrumentProvider?: Prisma.SortOrder
+  withholdingRefundable?: Prisma.SortOrder
 }
 
 export type SymbolMinOrderByAggregateInput = {
@@ -303,6 +324,7 @@ export type SymbolMinOrderByAggregateInput = {
   exchange?: Prisma.SortOrder
   instrumentType?: Prisma.SortOrder
   instrumentProvider?: Prisma.SortOrder
+  withholdingRefundable?: Prisma.SortOrder
 }
 
 
@@ -313,6 +335,7 @@ export type SymbolSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs =
   exchange?: boolean
   instrumentType?: boolean
   instrumentProvider?: boolean
+  withholdingRefundable?: boolean
 }, ExtArgs["result"]["symbol"]>
 
 export type SymbolSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -321,6 +344,7 @@ export type SymbolSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extens
   exchange?: boolean
   instrumentType?: boolean
   instrumentProvider?: boolean
+  withholdingRefundable?: boolean
 }, ExtArgs["result"]["symbol"]>
 
 export type SymbolSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -329,6 +353,7 @@ export type SymbolSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extens
   exchange?: boolean
   instrumentType?: boolean
   instrumentProvider?: boolean
+  withholdingRefundable?: boolean
 }, ExtArgs["result"]["symbol"]>
 
 export type SymbolSelectScalar = {
@@ -337,9 +362,10 @@ export type SymbolSelectScalar = {
   exchange?: boolean
   instrumentType?: boolean
   instrumentProvider?: boolean
+  withholdingRefundable?: boolean
 }
 
-export type SymbolOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"ticker" | "name" | "exchange" | "instrumentType" | "instrumentProvider", ExtArgs["result"]["symbol"]>
+export type SymbolOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"ticker" | "name" | "exchange" | "instrumentType" | "instrumentProvider" | "withholdingRefundable", ExtArgs["result"]["symbol"]>
 
 export type $SymbolPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "Symbol"
@@ -350,6 +376,7 @@ export type $SymbolPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs
     exchange: string | null
     instrumentType: string
     instrumentProvider: string
+    withholdingRefundable: boolean
   }, ExtArgs["result"]["symbol"]>
   composites: {}
 }
@@ -778,6 +805,7 @@ export interface SymbolFieldRefs {
   readonly exchange: Prisma.FieldRef<"Symbol", 'String'>
   readonly instrumentType: Prisma.FieldRef<"Symbol", 'String'>
   readonly instrumentProvider: Prisma.FieldRef<"Symbol", 'String'>
+  readonly withholdingRefundable: Prisma.FieldRef<"Symbol", 'Boolean'>
 }
     
 

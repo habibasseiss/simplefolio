@@ -1,4 +1,5 @@
 import { loadPtaxRates } from "@/data/fx-rates";
+import { findRefundableSymbols } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
 import {
   buildTaxReport,
@@ -11,9 +12,13 @@ export async function getTaxReport(
   baseYear: number,
 ): Promise<TaxReport> {
   const endOfYear = new Date(Date.UTC(baseYear, 11, 31, 23, 59, 59, 999));
-  const transactions = (
-    await findTransactions(userId, { until: endOfYear })
-  ).filter((tx) => tx.account.currency !== "BRL");
+  const [allTransactions, refundableSymbols] = await Promise.all([
+    findTransactions(userId, { until: endOfYear }),
+    findRefundableSymbols(),
+  ]);
+  const transactions = allTransactions.filter(
+    (tx) => tx.account.currency !== "BRL",
+  );
 
   const storedRates = await loadPtaxRates(
     transactions
@@ -21,14 +26,15 @@ export async function getTaxReport(
       .map((tx) => tx.account.currency),
   );
 
-  return buildTaxReport(baseYear, transactions, (tx) => {
+  const rateFor = (tx: TransactionRow): PtaxQuote | null => {
     const snapshot = findSnapshotQuote(tx);
     if (snapshot) return snapshot;
     // Exact dates only: the sync stores the applicable rate for weekends and
     // holidays, so a gap means the official rate is still unknown.
     const stored = storedRates.find(tx.account.currency, tx.date);
     return stored && { buy: stored.buyRate, sell: stored.sellRate };
-  });
+  };
+  return buildTaxReport(baseYear, transactions, rateFor, refundableSymbols);
 }
 
 function findSnapshotQuote(tx: TransactionRow): PtaxQuote | null {

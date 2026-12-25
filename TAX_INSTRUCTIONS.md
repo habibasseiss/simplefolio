@@ -23,7 +23,7 @@ Maintain a year-end position per asset to populate the **Bens e Direitos** secti
 ### Rules
 
 1. **Convert each purchase to BRL**
-   - Use the **PTAX selling rate** (*cotação de venda*) published by the Banco Central do Brasil on the transaction settlement date
+   - Use the **PTAX selling rate** (*cotação de venda*) published by the Banco Central do Brasil on the transaction date
    - If no rate exists for that date (weekend/holiday), use the last prior business day's rate
 
 2. **Store cost at transaction time (immutable)**
@@ -64,10 +64,12 @@ All gains and losses from sales of foreign stocks are classified as **rendimento
 ### Step 1: Convert Sale Proceeds to BRL
 
 ```
-sale_value_brl = sale_amount_usd × PTAX_buying_rate (date of settlement)
+sale_value_brl = sale_amount_usd × PTAX_selling_rate (transaction date)
 ```
 
-> Use the **PTAX buying rate** (*cotação de compra*) for the sale, and the **PTAX selling rate** (*cotação de venda*) for the original acquisition cost. These are different rates published daily by the Banco Central do Brasil.
+> Use the **PTAX selling rate** (*cotação de venda*) for both the sale and the original acquisition cost (Lei 14.754/2023, art. 15; IN RFB 2.180/2024, art. 57). Up to 2023, sales used the buying rate.
+>
+> **Transaction or settlement date:** official guidance is not consistent for foreign assets. This project uses the transaction date and points out late-December sales that may settle in January.
 
 ### Step 2: Determine Cost Basis
 
@@ -82,12 +84,13 @@ gain_brl = sale_value_brl - cost_basis_brl
 ### Step 4: Annual Aggregation
 
 - Aggregate all sales across the full calendar year (January–December)
-- Offset gains against losses within the same year
-- **Losses cannot be carried forward** to future years under the annual regime
+- Offset losses against any income from foreign investments of the same year: gains, dividends and interest (Lei 14.754/2023, arts. 3 and 9)
+- **Unused losses carry forward** to later years, without a time limit or inflation adjustment, and can be used only once (Lei 14.754/2023, art. 9; IN RFB 2.180/2024, art. 11)
+- Carry forward losses from 2024 on. The law does not mention older losses of direct holders, so they are not used
 
 ### Step 5: Tax Rate
 
-- Apply a **flat 15% rate** on the net annual gain
+- Apply a **flat 15% rate** on the net annual income of all foreign investments, after the credit in section 3 and earlier losses
 - There is **no exemption threshold** for foreign assets (the R$35,000/month exemption applies only to Brazilian domestic stock sales)
 
 ### Step 6: Declaration and Payment
@@ -116,12 +119,14 @@ For each dividend payment, record:
 
 ### Step 2: Convert to BRL
 
-Use the **PTAX buying rate** (*cotação de compra*) from the Banco Central do Brasil on the **payment date**:
+Use the **PTAX selling rate** (*cotação de venda*) for the dividend and the **PTAX buying rate** (*cotação de compra*) for the tax withheld, both on the **payment date** (Lei 14.754/2023, arts. 4 § 2 and 15).
+
+> Imported dividends carry the ex-date, not the payment date. The report counts them on the recorded date and points out those of December.
 
 ```
-gross_dividend_brl = gross_dividend_usd × PTAX_buying_rate
+gross_dividend_brl = gross_dividend_usd × PTAX_selling_rate
 withheld_tax_brl   = withheld_tax_usd   × PTAX_buying_rate
-net_dividend_brl   = net_dividend_usd   × PTAX_buying_rate
+net_dividend_brl   = gross_dividend_brl - withheld_tax_brl
 ```
 
 ### Step 3: Aggregate Totals (Recommended by Country)
@@ -135,19 +140,34 @@ net_dividend_brl   = net_dividend_usd   × PTAX_buying_rate
 - Dividends from foreign stocks are classified as **rendimentos de aplicações financeiras no exterior**
 - Tax is calculated on the **gross dividend** (before foreign withholding)
 - The applicable Brazilian rate is a **flat 15%**
-- Declaration is made annually in the DAA under *Rendimentos do Exterior*
-- Foreign withholding tax is declared as *Imposto pago no exterior* and used as a **foreign tax credit**
+- Declaration is made annually in the DAA, in the *Aplicação Financeira* section of each asset in *Bens e Direitos*, together with its gains or losses
+- Foreign withholding tax is declared there as *Imposto pago no exterior* and used as a **foreign tax credit**
 
 ### Step 5: Foreign Tax Credit and Limitation
 
 ```
-brazilian_tax_due = gross_dividend_brl × 15%
-usable_credit     = min(foreign_tax_paid_brl, brazilian_tax_due)
-net_tax_owed_br   = brazilian_tax_due - usable_credit
+# For each asset and year
+income  = gross_dividends_brl + gains_brl - losses_brl
+if income <= 0:
+    result = income                        # the foreign tax is lost
+else:
+    credit = min(creditable_foreign_tax_brl, income × 15%)
+    result = income - credit / 15%
+
+# For the year
+balance        = sum(result of every asset) - unused_losses_of_earlier_years
+tax_owed       = max(balance, 0) × 15%
+unused_losses  = max(-balance, 0)          # carried to the next year
 ```
 
+This is how Receita's IRPF 2026 program calculates it. The law does not set the order of credits and losses.
+
+- The credit of one asset cannot be used for another (IN RFB 2.180/2024, art. 12 § 2)
+- Whether a dividend's excess credit may cover a gain on the same asset is unclear in the law; the program allows it
+- **Tax that can be refunded abroad gives no credit** (Lei 14.754/2023, art. 4 § 3). US interest-related dividends, such as those of Treasury bill ETFs, are exempt from the 30% withholding, so tax withheld from them is probably refundable. Mark these assets on the Reports page
+
 - Excess foreign tax is **not refundable** and **cannot be carried forward**
-- If the foreign withholding rate equals or exceeds 15% (e.g., the standard 30% US withholding for non-residents without a tax treaty), the Brazilian tax liability on that dividend income is **fully offset** — no additional tax is owed to Brazil
+- If the foreign withholding rate equals or exceeds 15% (e.g., the standard 30% US withholding for non-residents without a tax treaty), the Brazilian tax liability on that dividend income is **fully offset** — no additional tax is owed to Brazil, unless the tax is refundable abroad
 - Even when no additional tax is owed, the dividend **must still be declared** in the DAA
 
 #### Practical Example (US Stocks, No Tax Treaty)
@@ -177,8 +197,9 @@ net_tax_owed_br   = brazilian_tax_due - usable_credit
 | Transaction Type | PTAX Rate to Use |
 |-----------------|-----------------|
 | Purchase of asset (cost basis) | **PTAX selling rate** (*cotação de venda*) |
-| Sale of asset (proceeds) | **PTAX buying rate** (*cotação de compra*) |
-| Dividend received | **PTAX buying rate** (*cotação de compra*) |
+| Sale of asset (proceeds) | **PTAX selling rate** (*cotação de venda*) |
+| Dividend received (gross) | **PTAX selling rate** (*cotação de venda*) |
+| Tax withheld abroad | **PTAX buying rate** (*cotação de compra*) |
 
 - Source: Banco Central do Brasil — [https://www.bcb.gov.br](https://www.bcb.gov.br)
 - If the rate for a given date is unavailable (weekend/holiday), use the last prior business day's rate
@@ -205,12 +226,12 @@ Maintain a full transaction log including:
   - Average cost calculation per asset
   - Annual gain/loss aggregation
   - Dividend gross/net/tax tracking
-  - Foreign tax credit calculation per dividend event
+  - Foreign tax credit calculation per asset and year
+  - Losses carried forward from earlier years
 
 - Provide outputs directly mappable to DAA sections:
   - **Bens e Direitos** — asset positions at cost
-  - **Rendimentos do Exterior** — dividends (gross, tax credit, net tax owed)
-  - **Renda Variável / Aplicações Financeiras no Exterior** — annual capital gains
+  - **Bens e Direitos, *Aplicação Financeira*** — yearly income or loss and foreign tax of each asset
 
 ---
 
@@ -220,7 +241,9 @@ Maintain a full transaction log including:
 |------|-----------|
 | Annual taxation of foreign investments | Lei nº 14.754/2023 |
 | Regulatory guidance on foreign assets | Instrução Normativa RFB nº 2.180/2024 |
-| Foreign tax credit rules | Lei nº 14.754/2023, Art. 5º |
+| Foreign tax credit rules | Lei nº 14.754/2023, Art. 4º; IN RFB nº 2.180/2024, Art. 12 |
+| Loss offsetting | Lei nº 14.754/2023, Art. 9º; IN RFB nº 2.180/2024, Art. 11 |
+| Exchange rate | Lei nº 14.754/2023, Art. 15; IN RFB nº 2.180/2024, Art. 57 |
 | PTAX rate source | Banco Central do Brasil |
 
 ---

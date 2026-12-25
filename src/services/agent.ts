@@ -8,6 +8,7 @@ import { dividendsByYear } from "@/domain/portfolio/dividend-income";
 import { summarizePortfolio } from "@/domain/portfolio/summary";
 import {
   type AssetSummary,
+  type AssetTaxResult,
   type CapitalGainEvent,
   type DividendSummary,
   FIRST_ANNUAL_TAX_YEAR,
@@ -16,6 +17,7 @@ import {
   type TaxReport,
   type TaxTotals,
   type UncoveredSale,
+  type YearEndTransaction,
 } from "@/domain/tax/tax-report";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
 import { calcTransactionTotal } from "@/domain/transaction/transaction.utils";
@@ -97,9 +99,12 @@ export interface AgentTaxReport {
   assets: AssetSummary[];
   sales: Dated<CapitalGainEvent>[];
   dividends: DividendSummary[];
+  assetResults: AssetTaxResult[];
   conversions: Dated<PtaxEvent>[];
   missingRates: Dated<MissingRate>[];
   uncoveredSales: Dated<UncoveredSale>[];
+  /** May belong to the year after their date; `warnings` explains it. */
+  yearEndTransactions: Dated<YearEndTransaction>[];
 }
 
 /** Null when the requested account does not exist. */
@@ -207,14 +212,16 @@ export async function getAgentTaxReport(
     assets: report.assets,
     sales: report.capitalGains.map(withIsoDate),
     dividends: report.dividends,
+    assetResults: report.assetResults,
     conversions: report.ptaxHistory.map(withIsoDate),
     missingRates: report.missingRates.map(withIsoDate),
     uncoveredSales: report.uncoveredSales.map(withIsoDate),
+    yearEndTransactions: report.yearEndTransactions.map(withIsoDate),
   };
 }
 
 function taxWarnings(
-  { missingRates, uncoveredSales }: TaxReport,
+  { missingRates, uncoveredSales, yearEndTransactions }: TaxReport,
   baseYear: number,
   isYearOver: boolean,
 ): string[] {
@@ -231,6 +238,11 @@ function taxWarnings(
   }
   if (!isYearOver) {
     warnings.push(`${baseYear} is not over, so every figure can still change.`);
+  }
+  if (yearEndTransactions.length > 0) {
+    warnings.push(
+      `Dividends or sales recorded in December of ${baseYear - 1} or ${baseYear} are counted in that year, but belong to the next one if the money arrived in January: ${symbolsOf(yearEndTransactions)}. Check the payment dates.`,
+    );
   }
   if (baseYear < FIRST_ANNUAL_TAX_YEAR) {
     warnings.push(
