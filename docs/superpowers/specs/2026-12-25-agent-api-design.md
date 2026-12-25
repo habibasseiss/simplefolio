@@ -1,6 +1,6 @@
 # Agent API
 
-**Status:** awaiting approval.
+**Status:** approved 2026-12-25.
 
 ## Intent
 
