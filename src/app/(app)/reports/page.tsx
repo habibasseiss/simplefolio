@@ -304,7 +304,8 @@ function MissingRatesWarning({ missingRates }: { missingRates: MissingRate[] }) 
     >
       Estes ativos foram omitidos das tabelas e dos totais:{" "}
       <strong>{symbolList(missingRates)}</strong>. Execute &quot;Sync All&quot;
-      em Settings para buscar as cotações e abra o relatório novamente.
+      em Settings para buscar as cotações e abra o relatório novamente. A
+      cotação de uma venda recente só existe depois da liquidação.
     </ReportWarning>
   );
 }

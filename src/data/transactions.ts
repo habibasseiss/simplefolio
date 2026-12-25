@@ -8,6 +8,7 @@ import type {
   CreateTransactionInput,
   UpdateTransactionInput,
 } from "@/domain/transaction/transaction.schema";
+import { rateDateOf } from "@/domain/tax/tax-report";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
 import { Prisma, type Transaction } from "@/generated/prisma/client";
 import { prisma } from "@/data/prisma";
@@ -169,20 +170,34 @@ export async function findTradedInstruments(
   return [...instruments.values()];
 }
 
-/** Distinct trade dates per currency, for accounts that are not in BRL. */
-export async function findForeignTradeDates(
+/**
+ * Dates that need a PTAX rate, per currency, for accounts that are not in BRL:
+ * every trade date, and the settlement date of each sale.
+ */
+export async function findForeignRateDates(
   userId: string,
 ): Promise<Map<string, Date[]>> {
   const rows = await prisma.transaction.findMany({
     where: { account: { userId, currency: { not: "BRL" } } },
-    distinct: ["accountId", "date"],
-    select: { date: true, account: { select: { currency: true } } },
+    distinct: ["accountId", "date", "type", "symbol"],
+    select: {
+      date: true,
+      type: true,
+      symbol: true,
+      account: { select: { currency: true } },
+    },
   });
 
   const datesByCurrency = new Map<string, Map<number, Date>>();
-  for (const { date, account } of rows) {
+  for (const { date, type, symbol, account } of rows) {
     const dates = datesByCurrency.get(account.currency) ?? new Map();
-    datesByCurrency.set(account.currency, dates.set(date.getTime(), date));
+    const rateDate = rateDateOf({
+      type: type as TransactionType,
+      symbol,
+      date,
+    });
+    for (const needed of [date, rateDate]) dates.set(needed.getTime(), needed);
+    datesByCurrency.set(account.currency, dates);
   }
   return new Map(
     [...datesByCurrency].map(([currency, dates]) => [

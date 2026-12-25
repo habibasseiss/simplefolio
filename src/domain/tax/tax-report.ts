@@ -24,9 +24,9 @@ export interface AssetSummary {
 }
 
 export interface CapitalGainEvent {
-  /** Trade date, which sets the exchange rate. */
+  /** Trade date. */
   date: Date;
-  /** Estimated; its year is the one the sale is taxed in. */
+  /** Estimated; sets the exchange rate and the year the sale is taxed in. */
   settlementDate: Date;
   symbol: string;
   quantity: number;
@@ -72,6 +72,8 @@ export interface AssetTaxResult {
 
 export interface PtaxEvent {
   date: Date;
+  /** Day of the exchange rate: the settlement of a sale, or else `date`. */
+  rateDate: Date;
   type: TransactionType;
   symbol: string;
   currency: string;
@@ -88,6 +90,8 @@ export interface PtaxEvent {
 export interface MissingRate {
   symbol: string;
   date: Date;
+  /** Day of the missing rate. A sale has none until it settles. */
+  rateDate: Date;
   type: TransactionType;
   currency: string;
 }
@@ -180,7 +184,7 @@ export function buildTaxReport<T extends LedgerEntry>(
   refundableSymbols: ReadonlySet<string> = new Set(),
 ): TaxReport {
   const ledger = sortLedger(transactions).map((tx) => {
-    const year = taxYearOf(tx);
+    const year = rateDateOf(tx).getUTCFullYear();
     return {
       tx,
       quote: rateFor(tx),
@@ -201,6 +205,7 @@ export function buildTaxReport<T extends LedgerEntry>(
     .map(({ tx }) => ({
       symbol: tx.symbol,
       date: tx.date,
+      rateDate: rateDateOf(tx),
       type: tx.type,
       currency: tx.account.currency,
     }));
@@ -384,11 +389,16 @@ function taxTotals(
   };
 }
 
-/** Income is taxed in the year it is received, so a sale waits for settlement. */
-function taxYearOf({ type, symbol, date }: LedgerEntry): number {
-  const received =
-    type === "SELL" ? estimateSettlementDate(symbol, date) : date;
-  return received.getUTCFullYear();
+/**
+ * The day whose PTAX rate converts a transaction, and whose year taxes it.
+ * Income counts when it is received, so a sale waits for its settlement.
+ */
+export function rateDateOf({
+  type,
+  symbol,
+  date,
+}: Pick<LedgerEntry, "type" | "symbol" | "date">): Date {
+  return type === "SELL" ? estimateSettlementDate(symbol, date) : date;
 }
 
 /** Imported dividends carry the ex-date, which can be weeks before payment. */
@@ -445,6 +455,7 @@ function toPtaxEvent(
   const taxWithheld = tx.type === "DIVIDEND" ? withheldTax(tx) : null;
   return {
     date: tx.date,
+    rateDate: rateDateOf(tx),
     type: tx.type,
     symbol: tx.symbol,
     currency: tx.account.currency,
@@ -465,7 +476,7 @@ function toCapitalGain(
   const saleValueBrl = foreignValue(tx) * rate;
   return {
     date: tx.date,
-    settlementDate: estimateSettlementDate(tx.symbol, tx.date),
+    settlementDate: rateDateOf(tx),
     symbol: tx.symbol,
     quantity: tx.quantity,
     saleValueBrl,

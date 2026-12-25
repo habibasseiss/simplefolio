@@ -66,6 +66,11 @@ describe("buildTaxReport", () => {
       ["BUY", 1000],
       ["SELL", 890],
     ]);
+    expect(ptaxHistory[1]).toMatchObject({
+      date: new Date("2025-05-10"),
+      rateDate: new Date("2025-05-12"),
+    });
+    expect(ptaxHistory[0].rateDate).toEqual(ptaxHistory[0].date);
   });
 
   it("lists only sales and conversions of the base year", () => {
@@ -113,7 +118,13 @@ describe("buildTaxReport", () => {
     );
 
     expect(result.missingRates).toEqual([
-      { symbol: "MSFT", date, type: "DIVIDEND", currency: "USD" },
+      {
+        symbol: "MSFT",
+        date,
+        rateDate: date,
+        type: "DIVIDEND",
+        currency: "USD",
+      },
     ]);
     expect(result.assets.map(({ symbol }) => symbol)).toEqual(["VOO"]);
     expect(result.capitalGains).toEqual([]);
@@ -452,7 +463,7 @@ describe("buildTaxReport", () => {
       expect(totals.taxOwedBrl).toBe(0);
     });
 
-    it("is income of the next year, at the rate of the trade date", () => {
+    it("is income of the next year", () => {
       const { capitalGains, totals } = reportOf(2026);
 
       expect(capitalGains).toEqual([

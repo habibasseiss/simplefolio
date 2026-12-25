@@ -88,7 +88,8 @@ investments in accounts whose currency is not BRL. BRL accounts are left out.
 **Check `isComplete` first.** If it is `false`, tell the user the report is
 incomplete and why (`warnings`) before giving any total:
 
-- Symbols in `missingRates` are left out of every list and total.
+- Symbols in `missingRates` are left out of every list and total. A recent sale
+  has no rate until it settles.
 - `uncoveredSales` are sales of more shares than were recorded. Their `costBrl`
   and `gainLossBrl` are `null` and left out of the totals.
 - The year may not be over yet.
@@ -96,12 +97,13 @@ incomplete and why (`warnings`) before giving any total:
 What the figures mean:
 
 - Amounts ending in `Brl` are in reais. They use the PTAX rate of each
-  transaction's date, not today's rate, so they don't match the overview.
+  transaction's date (settlement date for sales), not today's rate, so they
+  don't match the overview.
 - `assets` is for "Bens e Direitos": quantity and average cost on December 31
   of `baseYear`, and the cost a year earlier. It is cost, not market value.
 - `sales` lists each sale after fees. There is no tax per sale. A sale belongs
-  to the year of its `settlementDate`, which is estimated, but uses the PTAX
-  rate of its trade `date`. If it was traded in December and settles in
+  to the year of its `settlementDate`, which is estimated, and uses the PTAX
+  rate of that day. If it was traded in December and settles in
   January, it is in the next year's report, and the shares are still in
   `assets` on December 31.
 - `dividends` has one entry per symbol and currency. `gross` and `taxWithheld`
@@ -118,7 +120,8 @@ What the figures mean:
   `taxOwedBrl` is 15% of it. `lossCarriedForwardBrl` can be used next year.
 - Tax fields are `null` before 2024, when other rules applied. Never apply 15%
   to those years yourself.
-- `conversions` shows the PTAX rate behind each figure of the year.
+- `conversions` shows the PTAX rate behind each figure of the year, and the day
+  of that rate (`rateDate`).
 
 Limits to mention when they affect the answer:
 

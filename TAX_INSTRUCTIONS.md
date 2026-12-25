@@ -67,16 +67,27 @@ All gains and losses from sales of foreign stocks are classified as **rendimento
 ### Step 1: Convert Sale Proceeds to BRL
 
 ```
-sale_value_brl = sale_amount_usd × PTAX_selling_rate (transaction date)
+sale_value_brl = sale_amount_usd × PTAX_selling_rate (settlement date)
 ```
 
 > Use the **PTAX selling rate** (*cotação de venda*) for both the sale and the original acquisition cost (Lei 14.754/2023, art. 15; IN RFB 2.180/2024, art. 57) [1, 2, 3, 4]. Up to 2023, sales used the buying rate [7]. A Finance Ministry Q&A says buying rate for the cost [5], but the law and the later guidance prevail.
 >
-> **Transaction or settlement date:** the exchange rate is the one of the transaction date, but a sale is income of the year in which it **settles**, because income is taxed when received (IN RFB 2.180/2024, art. 10) [2]. A sale of late December that settles in January belongs to the next year, and the asset stays in *Bens e Direitos* at cost on December 31.
+> **Settlement date:** a sale is converted at the rate of the day it **settles** and is income of that year, because income is taxed when received (IN RFB 2.180/2024, art. 10) [2]. Purchases use the transaction date.
 >
-> An accountant confirmed the settlement year as the more defensible reading for US ETFs in cash accounts. Some ambiguity remains, since Receita has not addressed this case: the Finance Ministry mentions the settlement date for proceeds [5, Q21], while for Brazilian exchanges Receita uses the trade date and defers the tax to settlement [3, Q745].
+> An accountant confirmed this reading for US ETFs in cash accounts, with high confidence for the rate. Some ambiguity remains, since Receita has not addressed foreign ETFs: the Finance Ministry mentions the settlement date for proceeds [5, Q21], while for Brazilian exchanges Receita uses the trade date and defers the tax to settlement [3, Q745].
 >
-> The settlement date is estimated: one business day after the trade for US markets (two before 28 May 2024) and two for other markets. Review this when European markets move to one day, planned for October 2027.
+> The app estimates the settlement date. US trades settle one business day later (two before 28 May 2024), skipping exchange and bank holidays, since trades do not settle on Columbus Day and Veterans Day [15]. Other markets are counted as two days with only their most common holidays, so the rate can be off by a day. Review this when European markets move to one day, planned for October 2027.
+
+For a sale of December 31 that settles on January 4:
+
+| Item | Treatment |
+|------|-----------|
+| Shares on December 31 | Include the sold shares, at historical cost in BRL |
+| Cash on December 31 | Exclude the proceeds (the app does not track cash) |
+| Shares after January 4 | Remove the sold shares |
+| Gain | Income of the new year, at the PTAX rate of January 4 |
+
+The accountant's confidence in keeping the shares in *Bens e Direitos* is moderate.
 
 ### Step 2: Determine Cost Basis
 
@@ -205,7 +216,7 @@ This is how Receita's IRPF 2026 program calculates it [6]; Nomad's guide shows a
 | Transaction Type | PTAX Rate to Use |
 |-----------------|-----------------|
 | Purchase of asset (cost basis) | **PTAX selling rate** (*cotação de venda*) |
-| Sale of asset (proceeds) | **PTAX selling rate** (*cotação de venda*) |
+| Sale of asset (proceeds) | **PTAX selling rate** (*cotação de venda*) of the settlement date |
 | Dividend received (gross) | **PTAX selling rate** (*cotação de venda*) |
 | Tax withheld abroad | **PTAX buying rate** (*cotação de compra*) |
 
@@ -277,6 +288,10 @@ Numbers in brackets in this document refer to this list. Q is a question number.
 10. [Publication 519](https://www.irs.gov/pub/irs-pdf/p519.pdf), IRS. No 30% tax on interest-related dividends from US funds.
 11. [Publication 515 (2026)](https://www.irs.gov/pub/irs-prior/p515--2026.pdf), IRS. The same rule, for withholding agents.
 12. [2025 qualified interest income](https://www.ishares.com/us/literature/tax-information/2025-ishares-qualified-interest-income-summary-stamped.pdf), iShares. Exempt share of each fund's distributions.
+
+### US settlement
+
+15. [Holiday schedule](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-extension-holiday-schedule), FINRA. No settlement on Columbus Day and Veterans Day, although exchanges open.
 
 ### Secondary sources
 
