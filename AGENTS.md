@@ -3,6 +3,12 @@
 Self-hosted, single-user portfolio tracker: Next.js 16 (App Router), React 19,
 Prisma 7 with PostgreSQL, Tailwind 4, Recharts.
 
+## Portfolio queries
+
+For live portfolio questions, follow `skills/simplefolio/SKILL.md`. Use the
+exported `SIMPLEFOLIO_URL` or read that key from the project root's `.env`
+before trying localhost. Never print or source the whole file.
+
 ## Exploring the code
 
 Use **codegraph** first when it is available (a `codegraph_explore` tool, plus

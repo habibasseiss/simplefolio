@@ -10,18 +10,29 @@ requests with JSON.
 
 ## Get the data
 
+Resolve the deployed app URL in each new shell from the project root. An
+exported `SIMPLEFOLIO_URL` overrides the unquoted `SIMPLEFOLIO_URL=http://host:port`
+line in `.env`. Read only that key, without sourcing the file.
+
+```bash
+BASE="${SIMPLEFOLIO_URL:-}"
+if [ -z "$BASE" ] && [ -r .env ]; then
+  BASE=$(sed -n 's/^SIMPLEFOLIO_URL=//p' .env | tail -n 1)
+fi
+BASE="${BASE:-http://localhost:3005}"
+BASE="${BASE%/}"
+```
+
 Start with the overview. It answers most questions about holdings, allocation,
 profit, returns and yearly dividends:
 
 ```bash
-BASE="${SIMPLEFOLIO_URL:-http://localhost:3005}"
 curl -sS "$BASE/api/agent/portfolio"
 ```
 
 Request transactions only when the question needs them, and filter them:
 
 ```bash
-BASE="${SIMPLEFOLIO_URL:-http://localhost:3005}"
 curl -sS -G "$BASE/api/agent/transactions" \
   --data-urlencode "symbol=TESOURO_IPCA+_2029" -d "type=BUY,SELL" -d "from=2026-01-01"
 ```
@@ -33,7 +44,6 @@ For Brazilian income tax, or gains realized on sales in foreign accounts,
 request the tax report of one calendar year:
 
 ```bash
-BASE="${SIMPLEFOLIO_URL:-http://localhost:3005}"
 curl -sS "$BASE/api/agent/tax-report?year=2025"
 ```
 

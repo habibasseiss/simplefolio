@@ -143,7 +143,7 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/skills/simplefolio" ~/.claude/skills/simplefolio
 ```
 
-Other agents have their own skills folder. The skill expects the app at `http://localhost:3005`; set `SIMPLEFOLIO_URL` in the agent's environment to use another address.
+Other agents have their own skills folder. Set `SIMPLEFOLIO_URL` in the project root's `.env` to point agents at your deployed app. An exported value takes precedence. The fallback is `http://localhost:3005`.
 
 Like the app's pages, these endpoints have no login. Anyone who can reach the app can read them.
 
