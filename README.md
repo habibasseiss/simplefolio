@@ -7,7 +7,8 @@ A self-hosted personal wealth management app built with Next.js, Prisma, and Pos
 ### 📊 Portfolio Management & Analytics
 - **Multi-Account & Multi-Currency** — Create and manage several investment accounts spanning different fiat currencies. Includes on-the-fly, automated FX rate conversions to view your aggregated portfolio accurately in a base currency.
 - **Advanced Return Metrics (XIRR)** — Deep, money-weighted annualized return calculations that accurately reflect the timings of buys, sells, and dividends, seamlessly backing out DRIP events for pristine performance numbers.
-- **Interactive Dashboards** — Visualize total portfolio value over time and track your monthly/annual dividend income using dynamic charts.
+- **Overview** — Compare portfolio value with net purchases, review allocation by holding and account currency, and expand the five largest positions to see the full list.
+- **Performance** — Explore Returns, Risk and Income for all accounts, one account or an account currency. Display currency is independent of this filter.
 - **Aggregate Holdings** — See your consolidated position for each asset across all accounts in your portfolio.
 
 ### 💼 Transactions & Cash Flows
@@ -22,6 +23,15 @@ A self-hosted personal wealth management app built with Next.js, Prisma, and Pos
 ### 🛠 Data Portability & Health
 - **Bulk Import / Export** — Easily migrate or back up your transaction history via CSV. Automatically identifies accounts, asset classes, and parses foreign currencies.
 - **Robust Integration Testing** — Covered extensively by unit tests (Vitest) for mission-critical domain logic to ensure reliable, unbreakable releases.
+
+## Reading the dashboards
+
+Overview stays at `/dashboard`. The selected view, account filters and period on `/performance` can be bookmarked. For example, `/performance?tab=income&accountCurrency=USD&currency=BRL&period=YTD` shows USD accounts in BRL when BRL is configured.
+
+- Returns use weekly portfolio valuations. TWR removes the effect of cash flows, while annualized XIRR reflects their timing. Net contributions are purchases less sales, including fees and excluding automatic dividend reinvestments. Simplefolio does not track cash deposits or withdrawals.
+- Risk uses the time-weighted return series. Weekly observations can miss declines between prices. The optional Sharpe calculation takes an effective annual risk-free rate.
+- Income uses recorded dividends after withholding. Imported dividends use ex-dates. Trailing 12-month figures always cover the latest year regardless of the selected period. Accumulated returns within a fund do not appear as cash distributions.
+- Historical values use current exchange rates. Returns exclude currency movements. Use cumulative benchmark and inflation rates for the dates and currency shown in the comparison panel. These inputs are temporary.
 
 ## Architecture
 

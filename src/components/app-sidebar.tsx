@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/sidebar"
 import {
   FlameIcon,
+  ChartNoAxesCombinedIcon,
   FileTextIcon,
   LayoutDashboardIcon,
   LineChartIcon,
@@ -32,9 +33,14 @@ const data = {
   },
   navMain: [
     {
-      title: "Dashboard",
+      title: "Overview",
       url: "/dashboard",
       icon: <LayoutDashboardIcon />,
+    },
+    {
+      title: "Performance",
+      url: "/performance",
+      icon: <ChartNoAxesCombinedIcon />,
     },
     {
       title: "Accounts",
