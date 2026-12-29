@@ -31,12 +31,12 @@ const withAccount = {
 /** All matching transactions, newest first. */
 export async function findTransactions(
   userId: string,
-  filter: { accountId?: string; symbol?: string; until?: Date } = {},
+  filter: { accountId?: string; accountCurrency?: string; symbol?: string; until?: Date } = {},
 ): Promise<TransactionRow[]> {
   const { accountId, symbol, until } = filter;
   const rows = await prisma.transaction.findMany({
     where: {
-      account: { userId },
+      account: { userId, currency: filter.accountCurrency },
       accountId,
       symbol,
       date: until && { lte: until },

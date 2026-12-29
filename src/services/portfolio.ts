@@ -31,7 +31,7 @@ export interface Portfolio {
 export async function loadPortfolio(
   userId: string,
   requestedCurrency: string,
-  filter: { accountId?: string } = {},
+  filter: { accountId?: string; accountCurrency?: string } = {},
 ): Promise<Portfolio> {
   const allTransactions = await findTransactions(userId, filter);
   const instruments = listInstruments(allTransactions);
@@ -114,6 +114,14 @@ export async function loadPortfolio(
     rateOf,
     warnings,
   };
+}
+
+export function usesExchangeRates({ transactions, prices, currency }: Portfolio) {
+  if (transactions.some((tx) => tx.account.currency !== currency)) return true;
+  for (const points of prices.values()) {
+    if (points.some((point) => point.currency !== currency)) return true;
+  }
+  return false;
 }
 
 /** Distinct instruments with at least one buy or sell. */
