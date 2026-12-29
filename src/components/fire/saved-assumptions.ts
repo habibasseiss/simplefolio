@@ -1,79 +1,123 @@
-"use client"
+import { DEFAULT_PLAN, validPlan, type Plan } from "@/domain/fire/model"
+import {
+  isExposure,
+  summarizeExposure,
+  type ExposureOverrides,
+  type FireInputs,
+} from "@/domain/fire/exposure"
 
-import { useEffect, useMemo, useSyncExternalStore } from "react"
+export const STORAGE_KEY = "simplefolio.fire.plans.v2"
+export const LEGACY_KEY = "simplefolio.fire.assumptions.v1"
 
-import type { FireAssumptions } from "@/domain/fire/fire.types"
+export interface Scenario {
+  // Expenses and pension stay in the chosen spending currency. Savings stay in USD.
+  plan: Plan
+  spending: "USD" | "BRL"
+  source: "custom" | 3 | 6 | 12
+  useAllocation: boolean
+  overrides: ExposureOverrides
+}
+export interface Workspace {
+  active: Scenario
+  saved: { name: string; scenario: Scenario }[]
+}
 
-const STORAGE_KEY = "simplefolio.fire.assumptions.v1"
-
-const KEYS = [
-  "annualExpenses",
-  "monthlySavings",
-  "expectedReturnPct",
-  "inflationPct",
-  "currentAge",
-  "withdrawalRatePct",
-] as const
-
-/** Returns only the finite numbers found; a corrupt value yields nothing. */
-export function parseSavedAssumptions(
-  saved: string | null,
-): Partial<FireAssumptions> {
-  const next: Partial<FireAssumptions> = {}
-  if (!saved) return next
-
+export function parseSavedAssumptions(raw: string | null) {
+  const patch: Partial<Plan> = {}
   try {
-    const parsed = JSON.parse(saved) as Record<string, unknown> | null
-    for (const key of KEYS) {
-      const value = parsed?.[key]
-      if (typeof value === "number" && Number.isFinite(value)) {
-        next[key] = value
-      }
+    const parsed = JSON.parse(raw ?? "null")
+    for (const key of [
+      "annualExpenses",
+      "monthlySavings",
+      "expectedReturnPct",
+      "inflationPct",
+      "currentAge",
+      "withdrawalRatePct",
+    ] as const) {
+      if (Number.isFinite(parsed?.[key])) patch[key] = parsed[key]
     }
   } catch {
-    // Ignored: the next write replaces it.
+    /* Ignore malformed legacy settings. */
   }
-  return next
+  return patch
 }
 
-const listeners = new Set<() => void>()
-
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-const readSaved = () => window.localStorage.getItem(STORAGE_KEY)
-
-function write(assumptions: FireAssumptions) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(assumptions))
-  listeners.forEach((listener) => listener())
-}
-
-/**
- * Assumptions kept in localStorage. The server, and hydration, see `initial`;
- * saved values apply right after.
- */
-export function useSavedAssumptions(initial: FireAssumptions) {
-  const saved = useSyncExternalStore(subscribe, readSaved, () => null)
-  const assumptions = useMemo(
-    () => ({ ...initial, ...parseSavedAssumptions(saved) }),
-    [initial, saved],
+function isScenario(value: unknown): value is Scenario {
+  if (!value || typeof value !== "object") return false
+  const s = value as Scenario
+  return (
+    !!s.plan &&
+    validPlan(s.plan) &&
+    ["USD", "BRL"].includes(s.spending) &&
+    ["custom", 3, 6, 12].includes(s.source) &&
+    typeof s.useAllocation === "boolean" &&
+    !!s.overrides &&
+    typeof s.overrides === "object" &&
+    !Array.isArray(s.overrides) &&
+    Object.values(s.overrides).every(isExposure)
   )
+}
 
-  useEffect(() => {
-    // Reads storage again: during hydration `assumptions` does not include it
-    // yet, and writing that would erase what was saved.
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ ...initial, ...parseSavedAssumptions(readSaved()) }),
+export function restore(raw: string | null, legacy: string | null, inputs: FireInputs): Workspace {
+  try {
+    const data = JSON.parse(raw ?? "null")
+    if (
+      isScenario(data?.active) &&
+      Array.isArray(data.saved) &&
+      data.saved.every(
+        (item: Workspace["saved"][number]) =>
+          typeof item?.name === "string" && isScenario(item.scenario),
+      )
     )
-  }, [initial])
+      return data
+  } catch {
+    /* Recover from an unreadable saved workspace. */
+  }
+  const patch = parseSavedAssumptions(legacy)
+  const plan = { ...DEFAULT_PLAN, ...patch }
+  plan.retirementAge = Math.max(plan.retirementAge, plan.currentAge)
+  plan.endAge = Math.max(plan.endAge, plan.retirementAge + 1)
+  return {
+    active: {
+      plan: validPlan(plan) ? plan : DEFAULT_PLAN,
+      spending: "USD",
+      source: patch.monthlySavings === undefined && (inputs.savings[12] ?? -1) >= 0 ? 12 : "custom",
+      useAllocation: false,
+      overrides: {},
+    },
+    saved: [],
+  }
+}
 
-  const update = (patch: Partial<FireAssumptions>) =>
-    write({ ...assumptions, ...patch })
+export function resolveScenario(s: Scenario, inputs: FireInputs): Plan | null {
+  const rate = s.spending === "USD" ? 1 : inputs.brlPerUsd
+  const savings = s.source === "custom" ? s.plan.monthlySavings : inputs.savings[s.source]
+  const volatility = s.useAllocation
+    ? summarizeExposure(inputs.holdings, s.overrides).volatilityPct
+    : s.plan.volatilityPct
+  if (!rate || savings === null || savings < 0 || volatility === null) return null
+  return {
+    ...s.plan,
+    annualExpenses: (s.plan.annualExpenses / rate) * inputs.displayRate,
+    pensionAnnual: (s.plan.pensionAnnual / rate) * inputs.displayRate,
+    monthlySavings: savings * inputs.displayRate,
+    volatilityPct: volatility,
+    fxPct: s.spending === "BRL" ? s.plan.fxPct : 0,
+  }
+}
 
-  return [assumptions, update] as const
+export function parseReturns(raw: string) {
+  const lines = raw.trim().split(/\r?\n/)
+  if (/^year[,;\t]/i.test(lines[0])) lines.shift()
+  const rows: FireInputs["history"] = []
+  for (const line of lines) {
+    const match = line.trim().match(/^(\d{4})[,;\t]\s*([-+]?\d+(?:\.\d+)?)%?$/)
+    if (!match) return null
+    const year = Number(match[1])
+    const returnPct = Number(match[2])
+    if (returnPct < -100 || returnPct > 1000 || (rows.length && rows.at(-1)!.year + 1 !== year))
+      return null
+    rows.push({ year, returnPct })
+  }
+  return rows.length && rows.length <= 500 ? rows : null
 }

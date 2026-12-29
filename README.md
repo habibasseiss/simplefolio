@@ -11,6 +11,15 @@ A self-hosted personal wealth management app built with Next.js, Prisma, and Pos
 - **Performance** — Explore Returns, Risk and Income for all accounts, one account or an account currency. Display currency is independent of this filter.
 - **Aggregate Holdings** — See your consolidated position for each asset across all accounts in your portfolio.
 
+### FIRE Predictor
+
+Open `/fire` to compare the age you first reach financial independence with the age you plan to stop contributing. The spending target is annual after-tax spending divided by both the net fraction of withdrawals and the withdrawal rate. Pension income only enters the retirement simulation. The reverse calculator solves for constant month-end savings in today's purchasing power.
+
+- Choose a spending currency separately from the dashboard currency. The expected return is **nominal USD**. Check this assumption when migrating an older saved plan. For BRL spending, set local inflation and the assumed annual change in BRL per USD. Higher BRL per USD increases projected purchasing power.
+- Savings can follow the last 3, 6 or 12 completed UTC months of net purchases. These averages exclude automatic reinvestments and use current exchange rates. Negative averages require a custom contribution.
+- Each of 1,000 seeded simulations draws independent annual returns, compounds them evenly within each year, then switches to start-of-year withdrawals at the chosen retirement age. Essential and full-budget coverage count paths that met the corresponding goal every year. The optional crash happens once at retirement. Review the allocation assumptions before using the illustrative volatility estimate.
+- Backtest replays overlapping sequences of annual returns at the base-case retirement balance. Portfolio history uses current FX and complete December-to-December intervals. To use a longer series, select a CSV with consecutive years and nominal USD total returns in percentage points, such as `2001,-11.9`. The file stays in memory. Named plans are saved in the current browser and recalculate with the latest portfolio.
+
 ### 💼 Transactions & Cash Flows
 - **Granular Transaction Types** — Record BUYS, SELLS, and DIVIDEND payments manually or via bulk imports.
 - **DRIP & Tax Support** — First-class support for Dividend Reinvestment Plans (DRIP) and the ability to apply non-resident alien (NRA) withholding taxes on dividend income.

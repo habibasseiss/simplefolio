@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { calculateAverageMonthlySavings } from "../monthly-savings";
+import { describe, expect, it } from "vitest"
+import { calculateAverageMonthlySavings } from "../monthly-savings"
 
-const now = new Date("2026-12-25T00:00:00Z");
+const now = new Date("2026-12-25T00:00:00Z")
 
 function buy(date: string, isDrip = false) {
   return {
@@ -13,21 +13,35 @@ function buy(date: string, isDrip = false) {
     fee: 0,
     isDrip,
     account: { currency: "BRL" },
-  };
+  }
 }
 
 describe("calculateAverageMonthlySavings", () => {
-  it("averages external buys of the last 12 months", () => {
+  it("uses complete UTC months, excluding reinvestment, income, and future trades", () => {
     const entries = [
-      buy("2026-01-01"),
+      buy("2025-12-01"),
+      buy("2026-11-30"),
       buy("2026-12-01"),
-      buy("2025-12-31"),
+      buy("2026-12-31"),
+      buy("2025-11-30"),
       buy("2026-06-01", true),
-    ];
-    expect(calculateAverageMonthlySavings(entries, () => 0.5, now)).toBe(100);
-  });
+      { ...buy("2026-06-01"), type: "DIVIDEND" as const },
+    ]
+    expect(calculateAverageMonthlySavings(entries, () => 0.5, now)).toBe(100)
+  })
 
-  it("falls back to the default without recent buys", () => {
-    expect(calculateAverageMonthlySavings([], () => 1, now)).toBe(3800);
-  });
-});
+  it("subtracts net sale proceeds, preserving negative net contributions", () => {
+    const entries = [
+      buy("2026-09-01"),
+      { ...buy("2026-10-01"), type: "SELL" as const, quantity: 15, fee: 6 },
+    ]
+    expect(calculateAverageMonthlySavings(entries, () => 1, now, 3)).toBe(-98)
+    expect(calculateAverageMonthlySavings(entries, () => 1, now, 6)).toBe(-49)
+  })
+
+  it("distinguishes missing history from a period with no contributions", () => {
+    expect(calculateAverageMonthlySavings([], () => 1, now)).toBeNull()
+    expect(calculateAverageMonthlySavings([buy("2026-12-02")], () => 1, now)).toBeNull()
+    expect(calculateAverageMonthlySavings([buy("2024-12-02")], () => 1, now)).toBe(0)
+  })
+})
