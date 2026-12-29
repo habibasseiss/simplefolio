@@ -41,16 +41,17 @@ class SymbolCursor {
   private nextEntry = 0;
   private nextPrice = 0;
   private pendingFlow = 0;
+  private pendingContributions = 0;
   private price: PricePoint | null = null;
 
   constructor(
-    private readonly entries: LedgerEntry[],
+    private readonly entries: (LedgerEntry & { isDrip?: boolean })[],
     private readonly prices: readonly PricePoint[],
     private readonly rateOf: RateOf,
   ) {}
 
   /** Moves to `time` and returns the symbol's contribution since the last call. */
-  advanceTo(time: number): { value: number; cost: number; flow: number } {
+  advanceTo(time: number) {
     while (
       this.nextEntry < this.entries.length &&
       this.entries[this.nextEntry].date.getTime() <= time
@@ -58,7 +59,11 @@ class SymbolCursor {
       const entry = this.entries[this.nextEntry++];
       const rate = this.rateOf(entry.account.currency);
       applyTrade(this.position, entry, rate);
-      this.pendingFlow += cashFlow(entry, rate);
+      const flow = cashFlow(entry, rate);
+      this.pendingFlow += flow;
+      if (entry.type !== "DIVIDEND" && !entry.isDrip) {
+        this.pendingContributions += flow;
+      }
     }
     while (
       this.nextPrice < this.prices.length &&
@@ -69,10 +74,12 @@ class SymbolCursor {
 
     // Until a first price exists the position has no value. Hold its flows back
     // too, otherwise the return would show the purchase as a loss.
-    if (!this.price) return { value: 0, cost: 0, flow: 0 };
+    if (!this.price) return { value: 0, cost: 0, flow: 0, contributions: 0 };
 
     const flow = this.pendingFlow;
+    const contributions = this.pendingContributions;
     this.pendingFlow = 0;
+    this.pendingContributions = 0;
     return {
       value:
         this.position.shares *
@@ -80,6 +87,7 @@ class SymbolCursor {
         this.rateOf(this.price.currency),
       cost: this.position.cost,
       flow,
+      contributions,
     };
   }
 }
@@ -94,6 +102,28 @@ export function computeChart(
   pricesBySymbol: ReadonlyMap<string, readonly PricePoint[]>,
   rateOf: RateOf = () => 1,
 ): ChartPoint[] {
+  return walkChart(entries, pricesBySymbol, rateOf, (point) => point);
+}
+
+/** Matches net contributions to the same priced positions as each valuation. */
+export function computeContributionChart(
+  entries: readonly (LedgerEntry & { isDrip: boolean })[],
+  pricesBySymbol: ReadonlyMap<string, readonly PricePoint[]>,
+  rateOf: RateOf,
+) {
+  return walkChart(entries, pricesBySymbol, rateOf, ({ date, value }, contributions) => ({
+    date,
+    value,
+    contributions,
+  }));
+}
+
+function walkChart<T>(
+  entries: readonly LedgerEntry[],
+  pricesBySymbol: ReadonlyMap<string, readonly PricePoint[]>,
+  rateOf: RateOf,
+  project: (point: ChartPoint, contributions: number) => T,
+): T[] {
   const ledger = sortLedger(entries);
   const firstBuy = ledger.find((entry) => entry.type === "BUY");
   if (!firstBuy) return [];
@@ -113,6 +143,7 @@ export function computeChart(
 
   let previousValue = 0;
   let growth = 1;
+  let contributions = 0;
 
   return [...times].sort((a, b) => a - b).map((time) => {
     let value = 0;
@@ -123,12 +154,16 @@ export function computeChart(
       value += contribution.value;
       cost += contribution.cost;
       flow += contribution.flow;
+      contributions += contribution.contributions;
     }
 
     growth *= periodGrowth(previousValue, value, flow);
     previousValue = value;
 
-    return { date: toIsoDate(new Date(time)), value, cost, twr: growth - 1 };
+    return project(
+      { date: toIsoDate(new Date(time)), value, cost, twr: growth - 1 },
+      contributions,
+    );
   });
 }
 

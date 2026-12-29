@@ -1,5 +1,9 @@
-import Link from "next/link"
+"use client"
 
+import Link from "next/link"
+import { useState } from "react"
+
+import { Button } from "@/components/ui/button"
 import { gainLossClass, plusSign } from "@/components/gain-loss"
 import {
   Card,
@@ -28,37 +32,48 @@ export function PositionsTable({
   currency: string
   totalValue: number
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const visible = expanded ? holdings : holdings.slice(0, 5)
+
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between pb-2">
         <div>
-          <CardTitle>Positions</CardTitle>
+          <CardTitle>{expanded ? "All Holdings" : "Top Holdings"}</CardTitle>
           <CardDescription>Current holdings ranked by value</CardDescription>
         </div>
-        <Link
-          href="/holdings"
-          className="text-sm text-muted-foreground hover:underline"
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setExpanded(!expanded)}
+          aria-expanded={expanded}
+          aria-controls="overview-positions"
         >
-          View all →
-        </Link>
+          {expanded ? "Show summary" : "View all details"}
+        </Button>
       </CardHeader>
-      <CardContent className="p-0">
+      <CardContent className="p-0" id="overview-positions">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Symbol</TableHead>
-              <TableHead className="text-right">Shares</TableHead>
-              <TableHead className="text-right">Avg Cost</TableHead>
-              <TableHead className="text-right">Last Price</TableHead>
+              {expanded && (
+                <>
+                  <TableHead className="text-right">Shares</TableHead>
+                  <TableHead className="text-right">Avg Cost</TableHead>
+                  <TableHead className="text-right">Last Price</TableHead>
+                </>
+              )}
               <TableHead className="text-right">Value</TableHead>
-              <TableHead className="text-right">P&amp;L</TableHead>
-              <TableHead className="text-right">Alloc.</TableHead>
+              {expanded && <TableHead className="text-right">P&amp;L</TableHead>}
+              <TableHead className="text-right">Weight</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {holdings.map((holding) => (
+            {visible.map((holding) => (
               <PositionRow
                 key={holding.symbol}
+                expanded={expanded}
                 holding={holding}
                 currency={currency}
                 totalValue={totalValue}
@@ -72,10 +87,12 @@ export function PositionsTable({
 }
 
 function PositionRow({
+  expanded,
   holding,
   currency,
   totalValue,
 }: {
+  expanded: boolean
   holding: Holding
   currency: string
   totalValue: number
@@ -95,36 +112,42 @@ function PositionRow({
           )}
         </Link>
       </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatNumber(holding.shares)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums text-muted-foreground">
-        {formatCurrency(holding.averageCost, currency)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {price !== null ? formatCurrency(price, currency) : missing}
-      </TableCell>
+      {expanded && (
+        <>
+          <TableCell className="text-right tabular-nums">
+            {formatNumber(holding.shares)}
+          </TableCell>
+          <TableCell className="text-right tabular-nums text-muted-foreground">
+            {formatCurrency(holding.averageCost, currency)}
+          </TableCell>
+          <TableCell className="text-right tabular-nums">
+            {price !== null ? formatCurrency(price, currency) : missing}
+          </TableCell>
+        </>
+      )}
       <TableCell className="text-right tabular-nums font-medium">
         {value !== null ? formatCurrency(value, currency) : missing}
       </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {pnl !== null ? (
-          <div className={gainLossClass(pnl)}>
-            <span>
-              {plusSign(pnl)}
-              {formatCurrency(pnl, currency)}
-            </span>
-            {pnlPct !== null && (
-              <span className="block text-xs">
-                {plusSign(pnlPct)}
-                {pnlPct.toFixed(2)}%
+      {expanded && (
+        <TableCell className="text-right tabular-nums">
+          {pnl !== null ? (
+            <div className={gainLossClass(pnl)}>
+              <span>
+                {plusSign(pnl)}
+                {formatCurrency(pnl, currency)}
               </span>
-            )}
-          </div>
-        ) : (
-          missing
-        )}
-      </TableCell>
+              {pnlPct !== null && (
+                <span className="block text-xs">
+                  {plusSign(pnlPct)}
+                  {pnlPct.toFixed(2)}%
+                </span>
+              )}
+            </div>
+          ) : (
+            missing
+          )}
+        </TableCell>
+      )}
       <TableCell className="text-right tabular-nums text-muted-foreground">
         {totalValue > 0 && value !== null
           ? `${((value / totalValue) * 100).toFixed(1)}%`

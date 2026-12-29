@@ -123,7 +123,7 @@ export function AllocationChart({
           </PieChart>
         </ChartContainer>
 
-        <div className="mt-4 space-y-2">
+        <div className="mt-4 max-h-34 space-y-2 overflow-y-auto">
           {grouped.map((item, i) => (
             <div
               key={item.symbol}

@@ -1,4 +1,5 @@
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
+import Link from "next/link"
 
 import { gainLossClass, plusSign } from "@/components/gain-loss"
 import { StatCard } from "@/components/stat-card"
@@ -10,17 +11,15 @@ export function KpiCards({
   value,
   cost,
   dividends,
-  dividendCount,
 }: {
   currency: string
   holdingCount: number
   value: number
   cost: number
   dividends: number
-  dividendCount: number
 }) {
   const pnl = value - cost
-  const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0
+  const pnlPct = cost > 0 ? (pnl / cost) * 100 : null
   const Arrow = pnl >= 0 ? ArrowUpIcon : ArrowDownIcon
   const muted = "text-sm text-muted-foreground"
 
@@ -35,6 +34,14 @@ export function KpiCards({
       </StatCard>
 
       <StatCard
+        label="Cost Basis"
+        value={formatCurrency(cost, currency)}
+        contentClassName={muted}
+      >
+        Cost of current holdings
+      </StatCard>
+
+      <StatCard
         label="Unrealized P&L"
         value={
           <>
@@ -45,26 +52,19 @@ export function KpiCards({
         valueClassName={`flex items-center gap-1 ${gainLossClass(pnl)}`}
       >
         <span className={`text-sm ${gainLossClass(pnl)}`}>
-          {plusSign(pnlPct)}
-          {pnlPct.toFixed(2)}% vs cost basis
+          {pnlPct === null ? "No cost basis" : `${plusSign(pnlPct)}${pnlPct.toFixed(2)}% vs cost basis`}
         </span>
       </StatCard>
 
       <StatCard
-        label="Cost Basis"
-        value={formatCurrency(cost, currency)}
-        contentClassName={muted}
-      >
-        Total invested capital
-      </StatCard>
-
-      <StatCard
-        label="Dividend Income"
+        label="Net Dividends · TTM"
         value={formatCurrency(dividends, currency)}
         valueClassName="text-blue-600 dark:text-blue-400"
         contentClassName={muted}
       >
-        {dividendCount} payment{dividendCount !== 1 ? "s" : ""} all-time
+        <Link href={`/performance?tab=income&period=1Y&currency=${currency}`} className="hover:underline">
+          Last 12 months →
+        </Link>
       </StatCard>
     </div>
   )
