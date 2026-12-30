@@ -12,6 +12,9 @@ const worker: ExportedHandler<Env> = {
     const now = new Date(controller.scheduledTime || Date.now());
     const report = await refreshTesouro(env, now);
     console.log("[tesouro-ingest]", JSON.stringify(report));
+    if (report.warning) {
+      console.warn("[tesouro-ingest] warning:", report.warning);
+    }
   },
 };
 

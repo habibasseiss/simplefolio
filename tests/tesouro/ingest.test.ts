@@ -1942,11 +1942,11 @@ describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
     expect(r0.status).toBe("published");
 
     const acc = [...base];
-    for (const [brDate, isoNow] of [
-      ["02/12/2025", "2025-12-02T16:00:00.000Z"],
-      ["03/12/2025", "2025-12-03T16:00:00.000Z"],
-      ["04/12/2025", "2025-12-04T16:00:00.000Z"],
-      ["05/12/2025", "2025-12-05T16:00:00.000Z"],
+    for (const [brDate, isoNow, expectedStatus] of [
+      ["02/12/2025", "2025-12-02T16:00:00.000Z", "partial"],
+      ["03/12/2025", "2025-12-03T16:00:00.000Z", "partial"],
+      ["04/12/2025", "2025-12-04T16:00:00.000Z", "partial"],
+      ["05/12/2025", "2025-12-05T16:00:00.000Z", "current"],
     ] as const) {
       acc.push(selic(brDate));
       const report = await refreshTesouro(makeEnv(bucket), new Date(isoNow), {
@@ -1955,7 +1955,10 @@ describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
       });
       expect(report.status).toBe("published");
       const status = await getTesouroStatusFromBucket(bucket, new Date(isoNow));
-      expect(status.status).toBe("current");
+      expect(status.status).toBe(expectedStatus);
+      expect(report.missingCurrentBonds).toHaveLength(
+        expectedStatus === "partial" ? 1 : 0,
+      );
     }
 
     // Maturing bond's history must be 100% retained even after it stopped quoting
@@ -2559,5 +2562,420 @@ describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
     expect(
       (await listAllKeys(bucket, "versions/v1-stable/")).length,
     ).toBeGreaterThan(0);
+  });
+
+  // -------------------------------------------------------------------------
+  // Task 8 prerequisite (Round 3 P2): Missing latest-day quotes tracking,
+  // same-day repair, anti-compounding, coupon gaps, maturity/operator clearing,
+  // visible warnings, and legacy manifest compatibility.
+  // -------------------------------------------------------------------------
+
+  it("Round 3 P2: tracks missing unmatured latest-day quotes, allows same-day repair, prevents compounding losses, and warns in reader/provider", async () => {
+    const names = Array.from(
+      { length: 20 },
+      (_, i) => `Tesouro T${String(i).padStart(2, "0")}`,
+    );
+    const makeRow = (name: string, date: string, pu = "1.000,00") =>
+      `${name};01/03/2029;${date};1,00;1,10;${pu};990,00;995,00`;
+    const toCsv = (rows: string[]) => `${[TESOURO_CSV_HEADER, ...rows].join("\n")}\n`;
+
+    const d1 = names.map((n) => makeRow(n, "01/12/2025"));
+    const day1Now = new Date("2025-12-01T16:00:00.000Z");
+    const r1 = await refreshTesouro(makeEnv(bucket), day1Now, {
+      fetchImpl: makeCsvFetch(toCsv(d1)),
+      sleep: async () => {},
+      versionId: "v1-all-20",
+    });
+    expect(r1.status).toBe("published");
+    expect(r1.missingCurrentBonds).toEqual([]);
+
+    // Day 2 at 16:00Z: partial file (18/20, missing T18 and T19) -> allowed (doesn't block legitimate suspensions)
+    // but MUST persist missingCurrentBonds in manifest & RefreshReport and mark status "partial" with a warning
+    const d2PartialRows = [
+      ...d1,
+      ...names.slice(0, 18).map((n) => makeRow(n, "02/12/2025")),
+    ];
+    const day2Noon = new Date("2025-12-02T16:00:00.000Z");
+    const r2 = await refreshTesouro(makeEnv(bucket), day2Noon, {
+      fetchImpl: makeCsvFetch(toCsv(d2PartialRows)),
+      sleep: async () => {},
+      versionId: "v2-partial-18",
+    });
+    expect(r2.status).toBe("published");
+    expect(r2.currentCount).toBe(18);
+    expect(r2.missingCurrentBonds).toEqual([
+      expect.objectContaining({
+        type: "Tesouro T18 2029",
+        lastBaseDate: "2025-12-01",
+        firstMissingDate: "2025-12-02",
+      }),
+      expect.objectContaining({
+        type: "Tesouro T19 2029",
+        lastBaseDate: "2025-12-01",
+        firstMissingDate: "2025-12-02",
+      }),
+    ]);
+    expect(r2.warning).toMatch(/missing latest quotes.*2 unmatured/i);
+
+    // Persisted in active.json manifest
+    const activeJson = JSON.parse(await (await bucket.get("active.json"))!.text()) as {
+      missingCurrentBonds?: Array<{ type: string }>;
+    };
+    expect(activeJson.missingCurrentBonds?.map((b) => b.type)).toEqual([
+      "Tesouro T18 2029",
+      "Tesouro T19 2029",
+    ]);
+
+    // Reader status & query meta & provider freshness warning must NOT report silent "current"
+    const partialStatus = await getTesouroStatusFromBucket(bucket, day2Noon);
+    expect(partialStatus.status).toBe("partial");
+    expect(partialStatus.stale).toBe(false);
+    expect(partialStatus.incomplete).toBe(true);
+    expect(partialStatus.warning).toMatch(
+      /missing latest quotes.*Tesouro T18 2029/i,
+    );
+
+    const partialQuery = await queryTesouroBondsFromBucket(
+      bucket,
+      { type: "compra", limit: 50 },
+      day2Noon,
+    );
+    expect(partialQuery.meta.status).toBe("partial");
+    expect(partialQuery.meta.incomplete).toBe(true);
+    expect(partialQuery.meta.missingCurrentCount).toBe(2);
+    expect(partialQuery.meta.warning).toMatch(/missing latest quotes/i);
+
+    setTestTesouroBucketResolver(() => bucket);
+    setTestTesouroNow(() => day2Noon);
+    const providerWarning = await tesouroPrices.getFreshnessWarning!();
+    expect(providerWarning).toMatch(/missing latest quotes/i);
+
+    // Later same day (18:00Z) with unchanged 18/20 CSV -> MUST NOT return skipped_fresh; checks and returns unchanged
+    const r2Unchanged = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-02T18:00:00.000Z"),
+      {
+        fetchImpl: makeCsvFetch(toCsv(d2PartialRows)),
+        sleep: async () => {},
+      },
+    );
+    expect(r2Unchanged.status).toBe("unchanged");
+    expect(r2Unchanged.missingCurrentBonds).toHaveLength(2);
+
+    // Same-day repair (20:00Z): complete 20/20 CSV arrives -> MUST publish (NOT skipped_fresh) and clear missingCurrentBonds!
+    const d2FullRows = [
+      ...d1,
+      ...names.map((n) => makeRow(n, "02/12/2025")),
+    ];
+    const day2Evening = new Date("2025-12-02T20:00:00.000Z");
+    const r2Repaired = await refreshTesouro(makeEnv(bucket), day2Evening, {
+      fetchImpl: makeCsvFetch(toCsv(d2FullRows)),
+      sleep: async () => {},
+      versionId: "v2-repaired-20",
+    });
+    expect(r2Repaired.status).toBe("published");
+    expect(r2Repaired.currentCount).toBe(20);
+    expect(r2Repaired.missingCurrentBonds).toEqual([]);
+    expect(r2Repaired.warning).toBeUndefined();
+
+    const repairedStatus = await getTesouroStatusFromBucket(bucket, day2Evening);
+    expect(repairedStatus.status).toBe("current");
+    expect(repairedStatus.warning).toBeNull();
+
+    const t19History = await queryTesouroBondsFromBucket(
+      bucket,
+      { title: "Tesouro T19 2029", history: true },
+      day2Evening,
+    );
+    expect(t19History.data.map((d) => d.baseDate)).toEqual([
+      "2025-12-01",
+      "2025-12-02",
+    ]);
+
+    // Once complete, a later same-day run DOES return skipped_fresh
+    const r2Fresh = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-02T21:00:00.000Z"),
+      {
+        fetchImpl: makeCsvFetch(toCsv(d2FullRows)),
+        sleep: async () => {},
+      },
+    );
+    expect(r2Fresh.status).toBe("skipped_fresh");
+
+    // Anti-compounding & persistent tracking across successive days:
+    // Start fresh with Day 1 (20/20), Day 2 (18/20)
+    await clearBucket(bucket);
+    await refreshTesouro(makeEnv(bucket), day1Now, {
+      fetchImpl: makeCsvFetch(toCsv(d1)),
+      sleep: async () => {},
+    });
+    await refreshTesouro(makeEnv(bucket), day2Noon, {
+      fetchImpl: makeCsvFetch(toCsv(d2PartialRows)),
+      sleep: async () => {},
+    });
+
+    // Day 3 dropping further to 17/20 (< 90% of original 20 expected) MUST be rejected (no compounding 18 -> 17 -> 16...)
+    const d3Compounded17 = [
+      ...d2PartialRows,
+      ...names.slice(0, 17).map((n) => makeRow(n, "03/12/2025")),
+    ];
+    await expect(
+      refreshTesouro(makeEnv(bucket), new Date("2025-12-03T16:00:00.000Z"), {
+        fetchImpl: makeCsvFetch(toCsv(d3Compounded17)),
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/current quotes|coverage regression/i);
+
+    // Day 3 with same 18/20 (ongoing legitimate 2-bond suspension) publishes while persisting T18/T19 & firstMissingDate=2025-12-02
+    const d3Same18 = [
+      ...d2PartialRows,
+      ...names.slice(0, 18).map((n) => makeRow(n, "03/12/2025")),
+    ];
+    const day3Now = new Date("2025-12-03T16:00:00.000Z");
+    const r3 = await refreshTesouro(makeEnv(bucket), day3Now, {
+      fetchImpl: makeCsvFetch(toCsv(d3Same18)),
+      sleep: async () => {},
+    });
+    expect(r3.status).toBe("published");
+    expect(r3.missingCurrentBonds).toEqual([
+      expect.objectContaining({
+        type: "Tesouro T18 2029",
+        firstMissingDate: "2025-12-02",
+      }),
+      expect.objectContaining({
+        type: "Tesouro T19 2029",
+        firstMissingDate: "2025-12-02",
+      }),
+    ]);
+    expect((await getTesouroStatusFromBucket(bucket, day3Now)).status).toBe("partial");
+
+    // Day 4 with all 20/20 (including backfilled dates) clears missingCurrentBonds and restores "current"
+    const d4Healed = [
+      ...d3Same18,
+      makeRow("Tesouro T18", "02/12/2025"),
+      makeRow("Tesouro T19", "02/12/2025"),
+      makeRow("Tesouro T18", "03/12/2025"),
+      makeRow("Tesouro T19", "03/12/2025"),
+      ...names.map((n) => makeRow(n, "04/12/2025")),
+    ];
+    const day4Now = new Date("2025-12-04T16:00:00.000Z");
+    const r4 = await refreshTesouro(makeEnv(bucket), day4Now, {
+      fetchImpl: makeCsvFetch(toCsv(d4Healed)),
+      sleep: async () => {},
+    });
+    expect(r4.status).toBe("published");
+    expect(r4.missingCurrentBonds).toEqual([]);
+    expect((await getTesouroStatusFromBucket(bucket, day4Now)).status).toBe("current");
+  });
+
+  it("Round 3 P2: persists coupon-window gaps, enforces return after coupon window, and clears on return", async () => {
+    const row = (name: string, mat: string, date: string) =>
+      `${name};${mat};${date};1,00;1,10;1.000,00;990,00;995,00`;
+    const toCsv = (rows: string[]) => `${[TESOURO_CSV_HEADER, ...rows].join("\n")}\n`;
+
+    const selic = (d: string) => row("Tesouro Selic", "01/03/2029", d);
+    const coupons = Array.from(
+      { length: 9 },
+      (_, i) => (d: string) =>
+        row("Tesouro IPCA+ com Juros Semestrais", `15/05/${2030 + i}`, d),
+    );
+
+    const d1 = [selic("07/11/2025"), ...coupons.map((fn) => fn("07/11/2025"))];
+    const r1 = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-11-07T16:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(toCsv(d1)), sleep: async () => {} },
+    );
+    expect(r1.status).toBe("published");
+
+    // 10/11/2025 (5 days before 15/11 coupon): all 9 coupon bonds missing -> publishes (does not block Selic),
+    // but persists all 9 unmatured coupon bonds in missingCurrentBonds and marks status "partial" (NOT "current")
+    const d2MissingCoupons = [...d1, selic("10/11/2025")];
+    const nov10 = new Date("2025-11-10T16:00:00.000Z");
+    const r2 = await refreshTesouro(makeEnv(bucket), nov10, {
+      fetchImpl: makeCsvFetch(toCsv(d2MissingCoupons)),
+      sleep: async () => {},
+    });
+    expect(r2.status).toBe("published");
+    expect(r2.currentCount).toBe(1);
+    expect(r2.missingCurrentBonds).toHaveLength(9);
+    expect((await getTesouroStatusFromBucket(bucket, nov10)).status).toBe("partial");
+
+    // After 15/11 coupon window (17/11, 18/11, 24/11): still missing all 9 coupon bonds MUST be rejected!
+    let acc = [...d2MissingCoupons];
+    for (const day of ["17", "18", "24"] as const) {
+      acc = [...acc, selic(`${day}/11/2025`)];
+      await expect(
+        refreshTesouro(
+          makeEnv(bucket),
+          new Date(`2025-11-${day}T16:00:00.000Z`),
+          { fetchImpl: makeCsvFetch(toCsv(acc)), sleep: async () => {} },
+        ),
+      ).rejects.toThrow(/current quotes|coverage regression/i);
+    }
+
+    // Status on 17/11 must remain stale + incomplete with warning
+    const nov17Status = await getTesouroStatusFromBucket(
+      bucket,
+      new Date("2025-11-17T16:00:00.000Z"),
+    );
+    expect(nov17Status.status).toBe("stale");
+    expect(nov17Status.incomplete).toBe(true);
+    expect(nov17Status.missingCurrentBonds).toHaveLength(9);
+    expect(nov17Status.warning).toMatch(/stale.*missing latest quotes/i);
+
+    // Once all 9 coupon bonds return on 17/11/2025 -> publishes, clears missingCurrentBonds, returns to "current"
+    const nov17Complete = [
+      ...d2MissingCoupons,
+      selic("17/11/2025"),
+      ...coupons.map((fn) => fn("17/11/2025")),
+    ];
+    const nov17Now = new Date("2025-11-17T18:00:00.000Z");
+    const rHealed = await refreshTesouro(makeEnv(bucket), nov17Now, {
+      fetchImpl: makeCsvFetch(toCsv(nov17Complete)),
+      sleep: async () => {},
+    });
+    expect(rHealed.status).toBe("published");
+    expect(rHealed.currentCount).toBe(10);
+    expect(rHealed.missingCurrentBonds).toEqual([]);
+    expect((await getTesouroStatusFromBucket(bucket, nov17Now)).status).toBe("current");
+  });
+
+  it("Round 3 P2: clears missing bonds once matured or operator-acknowledged and preserves prior manifest compatibility", async () => {
+    const row = (name: string, mat: string, date: string) =>
+      `${name};${mat};${date};1,00;1,10;1.000,00;990,00;995,00`;
+    const toCsv = (rows: string[]) => `${[TESOURO_CSV_HEADER, ...rows].join("\n")}\n`;
+    const sha256 = (text: string) =>
+      createHash("sha256").update(text, "utf8").digest("hex");
+
+    // 1. Legacy manifest compatibility: strip missingCurrentBonds from active.json
+    const selic = (d: string) => row("Tesouro Selic", "01/03/2029", d);
+    const maturing = (d: string) => row("Tesouro Prefixado", "05/12/2025", d);
+    const baseRows = [selic("01/12/2025"), maturing("01/12/2025")];
+    await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-01T16:00:00.000Z"),
+      {
+        fetchImpl: makeCsvFetch(toCsv(baseRows)),
+        sleep: async () => {},
+        versionId: "v1-legacy-compat",
+      },
+    );
+    const activeRaw = JSON.parse(await (await bucket.get("active.json"))!.text()) as Record<
+      string,
+      unknown
+    >;
+    delete activeRaw.missingCurrentBonds;
+    await bucket.put("active.json", JSON.stringify(activeRaw));
+
+    const legacyStatus = await getTesouroStatusFromBucket(
+      bucket,
+      new Date("2025-12-01T16:00:00.000Z"),
+    );
+    expect(legacyStatus.status).toBe("current");
+    expect(legacyStatus.missingCurrentBonds).toEqual([]);
+
+    // 2. Maturing bond stops quoting on 02/12..04/12 -> recorded while unmatured, automatically cleared on maturity 05/12
+    const day2Rows = [...baseRows, selic("02/12/2025")];
+    const rDay2 = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-02T16:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(toCsv(day2Rows)), sleep: async () => {} },
+    );
+    expect(rDay2.status).toBe("published");
+    expect(rDay2.missingCurrentBonds.map((b) => b.type)).toEqual([
+      "Tesouro Prefixado 2025",
+    ]);
+    expect(
+      (await getTesouroStatusFromBucket(bucket, new Date("2025-12-02T16:00:00.000Z"))).status,
+    ).toBe("partial");
+
+    const day5Rows = [...day2Rows, selic("05/12/2025")];
+    const rDay5 = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-05T16:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(toCsv(day5Rows)), sleep: async () => {} },
+    );
+    expect(rDay5.status).toBe("published");
+    expect(rDay5.missingCurrentBonds).toEqual([]);
+    expect(
+      (await getTesouroStatusFromBucket(bucket, new Date("2025-12-05T16:00:00.000Z"))).status,
+    ).toBe("current");
+
+    // 3. Operator acknowledgement via private one-time R2 override clears a permanently suspended unmatured bond
+    await clearBucket(bucket);
+    const catalog = Array.from(
+      { length: 20 },
+      (_, i) => `Tesouro Ack${String(i).padStart(2, "0")}`,
+    );
+    const ackDay1 = catalog.map((n) => row(n, "01/03/2029", "01/12/2025"));
+    await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-01T16:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(toCsv(ackDay1)), sleep: async () => {} },
+    );
+    const ackDay2Csv = toCsv([
+      ...ackDay1,
+      ...catalog.slice(1).map((n) => row(n, "01/03/2029", "02/12/2025")),
+    ]);
+    const rMissing = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-02T16:00:00.000Z"),
+      {
+        fetchImpl: makeCsvFetch(ackDay2Csv),
+        sleep: async () => {},
+        versionId: "v2-ack-missing",
+      },
+    );
+    expect(rMissing.status).toBe("published");
+    const missingId = rMissing.missingCurrentBonds[0]?.id;
+    expect(missingId).toBeTruthy();
+
+    await bucket.put(
+      "overrides/history-correction.json",
+      JSON.stringify({
+        schemaVersion: 1,
+        expectedActiveVersionId: "v2-ack-missing",
+        expectedRawSha256: sha256(ackDay2Csv),
+        expectedLatestBaseDate: "2025-12-02",
+        expectedSourceUrl: SOURCE_URL,
+        expiresAt: "2025-12-03T18:00:00.000Z",
+        operator: "ops@example.test",
+        reason: "Acknowledge Tesouro Ack00 2029 early retirement with full history kept",
+        allowHistoryReduction: false,
+        allowMissingCurrentQuotes: false,
+        acknowledgeMissingBondIds: [missingId],
+      }),
+    );
+
+    const rAcked = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-02T18:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(ackDay2Csv), sleep: async () => {} },
+    );
+    expect(rAcked.status).toBe("published");
+    expect(rAcked.missingCurrentBonds).toEqual([]);
+    expect(
+      (await getTesouroStatusFromBucket(bucket, new Date("2025-12-02T18:00:00.000Z"))).status,
+    ).toBe("current");
+    expect(await bucket.get("overrides/history-correction.json")).toBeNull();
+
+    // Next day stays current without re-expecting the acknowledged bond (while keeping its history)
+    const ackDay3Csv = toCsv([
+      ...ackDay1,
+      ...catalog.slice(1).map((n) => row(n, "01/03/2029", "02/12/2025")),
+      ...catalog.slice(1).map((n) => row(n, "01/03/2029", "03/12/2025")),
+    ]);
+    const rAfterAck = await refreshTesouro(
+      makeEnv(bucket),
+      new Date("2025-12-03T16:00:00.000Z"),
+      { fetchImpl: makeCsvFetch(ackDay3Csv), sleep: async () => {} },
+    );
+    expect(rAfterAck.status).toBe("published");
+    expect(rAfterAck.missingCurrentBonds).toEqual([]);
+    expect(
+      (await getTesouroStatusFromBucket(bucket, new Date("2025-12-03T16:00:00.000Z"))).status,
+    ).toBe("current");
   });
 });

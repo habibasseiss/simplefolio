@@ -22,10 +22,16 @@ async function run(toastId?: string | number) {
   }
 
   if (warnings && warnings.length > 0) {
-    toast.warning("Bond prices synced from stale data", {
-      id: toastId,
-      description: `${warnings.join(" · ")} ${syncedSummary}.`,
-    });
+    const hasStaleWarning = warnings.some((warning) => /\bstale\b/i.test(warning));
+    toast.warning(
+      hasStaleWarning
+        ? "Bond prices synced from stale data"
+        : "Bond prices synced with warnings",
+      {
+        id: toastId,
+        description: `${warnings.join(" · ")} ${syncedSummary}.`,
+      },
+    );
     return;
   }
 

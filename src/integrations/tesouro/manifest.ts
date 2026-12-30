@@ -91,6 +91,20 @@ export type TesouroRetainedVersion = z.infer<
   typeof tesouroRetainedVersionSchema
 >;
 
+export const tesouroMissingBondSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.string().min(1),
+    maturityDate: isoDateSchema,
+    lastBaseDate: isoDateSchema,
+    firstMissingDate: isoDateSchema,
+  })
+  .refine((entry) => entry.lastBaseDate < entry.firstMissingDate, {
+    message: "Missing bond lastBaseDate must be < firstMissingDate",
+  });
+
+export type TesouroMissingBond = z.infer<typeof tesouroMissingBondSchema>;
+
 export const tesouroManifestSchema = z
   .object({
     schemaVersion: z.literal(TESOURO_MANIFEST_SCHEMA_VERSION),
@@ -110,6 +124,7 @@ export const tesouroManifestSchema = z
     previousVersionId: z.string().regex(/^[A-Za-z0-9._-]+$/).nullable(),
     retainedVersions: z.array(tesouroRetainedVersionSchema),
     bonds: z.array(tesouroBondManifestEntrySchema).min(1),
+    missingCurrentBonds: z.array(tesouroMissingBondSchema).optional(),
   })
   .superRefine((manifest, ctx) => {
     const versionPrefix = `${TESOURO_VERSIONS_PREFIX}${manifest.versionId}/`;
@@ -137,18 +152,18 @@ export const tesouroManifestSchema = z
 
     let sumRows = 0;
     let maxObservedDate = "";
-    const seenIds = new Set<string>();
+    const bondById = new Map<string, TesouroBondManifestEntry>();
     for (let i = 0; i < manifest.bonds.length; i++) {
       const bond = manifest.bonds[i]!;
       checkKey(bond.historyKey, ["bonds", i, "historyKey"]);
-      if (seenIds.has(bond.id)) {
+      if (bondById.has(bond.id)) {
         ctx.addIssue({
           code: "custom",
           path: ["bonds", i, "id"],
           message: `Duplicate bond id ${bond.id} in manifest`,
         });
       }
-      seenIds.add(bond.id);
+      bondById.set(bond.id, bond);
       sumRows += bond.rowCount;
       if (bond.maxBaseDate > maxObservedDate) {
         maxObservedDate = bond.maxBaseDate;
@@ -169,6 +184,66 @@ export const tesouroManifestSchema = z
         path: ["latestBaseDate"],
         message: `latestBaseDate (${manifest.latestBaseDate}) does not match max bond date (${maxObservedDate})`,
       });
+    }
+
+    if (manifest.missingCurrentBonds) {
+      const seenMissingIds = new Set<string>();
+      for (let i = 0; i < manifest.missingCurrentBonds.length; i++) {
+        const missing = manifest.missingCurrentBonds[i]!;
+        if (seenMissingIds.has(missing.id)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "id"],
+            message: `Duplicate missing bond id ${missing.id} in manifest`,
+          });
+        }
+        seenMissingIds.add(missing.id);
+
+        const bond = bondById.get(missing.id);
+        if (!bond) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "id"],
+            message: `Missing bond id ${missing.id} does not exist in manifest bonds`,
+          });
+          continue;
+        }
+        if (missing.type !== bond.type || missing.maturityDate !== bond.maturityDate) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i],
+            message: `Missing bond ${missing.id} metadata does not match manifest bond entry`,
+          });
+        }
+        if (missing.maturityDate <= manifest.latestBaseDate) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "maturityDate"],
+            message: `Matured bond ${missing.id} must not appear in missingCurrentBonds`,
+          });
+        }
+        if (bond.maxBaseDate >= manifest.latestBaseDate) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "id"],
+            message: `Bond ${missing.id} has a quote on latestBaseDate and must not appear in missingCurrentBonds`,
+          });
+        }
+        if (missing.lastBaseDate !== bond.maxBaseDate) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "lastBaseDate"],
+            message: `Missing bond ${missing.id} lastBaseDate (${missing.lastBaseDate}) must match bond maxBaseDate (${bond.maxBaseDate})`,
+          });
+        }
+        if (missing.firstMissingDate > manifest.latestBaseDate) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["missingCurrentBonds", i, "firstMissingDate"],
+            message: `Missing bond ${missing.id} firstMissingDate (${missing.firstMissingDate}) cannot exceed latestBaseDate (${manifest.latestBaseDate})`,
+          });
+        }
+      }
     }
   });
 
@@ -196,6 +271,7 @@ export const tesouroHistoryCorrectionOverrideSchema = z.object({
   operator: z.string().trim().min(1).max(120),
   allowHistoryReduction: z.boolean().optional(),
   allowMissingCurrentQuotes: z.boolean().optional(),
+  acknowledgeMissingBondIds: z.array(z.string().min(1)).optional(),
 });
 
 export type TesouroHistoryCorrectionOverride = z.infer<
@@ -382,30 +458,68 @@ export function targetIngestionBaseDate(now: Date = new Date()): string {
 }
 
 export interface TesouroFreshness {
-  status: "current" | "stale";
+  status: "current" | "partial" | "stale";
   stale: boolean;
+  incomplete: boolean;
   latestBaseDate: string;
   expectedBaseDate: string;
   staleReason: string | null;
+  missingCurrentBonds: TesouroMissingBond[];
+  warning: string | null;
+}
+
+/** Formats a concise, human-readable warning for missing latest-day unmatured bond quotes. */
+export function formatTesouroMissingBondsWarning(
+  missingCurrentBonds: readonly TesouroMissingBond[],
+  latestBaseDate: string,
+): string | null {
+  if (missingCurrentBonds.length === 0) return null;
+  const maxListed = 3;
+  const listed = missingCurrentBonds
+    .slice(0, maxListed)
+    .map((bond) => bond.type);
+  const overflow = missingCurrentBonds.length - listed.length;
+  const summary =
+    overflow > 0 ? `${listed.join(", ")}, +${overflow} more` : listed.join(", ");
+  const noun = missingCurrentBonds.length === 1 ? "bond" : "bonds";
+  return `Tesouro Direto release for ${latestBaseDate} is missing latest quotes for ${missingCurrentBonds.length} unmatured ${noun} (${summary}).`;
 }
 
 export function evaluateTesouroFreshness(
   latestBaseDate: string,
   now: Date = new Date(),
   publicationCutoffHourBrt: number = DEFAULT_PUBLICATION_CUTOFF_HOUR_BRT,
+  missingCurrentBonds: readonly TesouroMissingBond[] = [],
 ): TesouroFreshness {
   const expectedBaseDate = expectedTesouroBaseDate(
     now,
     publicationCutoffHourBrt,
   );
   const stale = latestBaseDate < expectedBaseDate;
+  const missing = [...missingCurrentBonds];
+  const incomplete = missing.length > 0;
+  const staleReason = stale
+    ? `Tesouro Direto data is stale (latest quote date: ${latestBaseDate}; expected at least ${expectedBaseDate}).`
+    : null;
+  const missingWarning = formatTesouroMissingBondsWarning(
+    missing,
+    latestBaseDate,
+  );
+  const warning =
+    [staleReason, missingWarning].filter(Boolean).join(" ") || null;
+  const status: TesouroFreshness["status"] = stale
+    ? "stale"
+    : incomplete
+      ? "partial"
+      : "current";
   return {
-    status: stale ? "stale" : "current",
+    status,
     stale,
+    incomplete,
     latestBaseDate,
     expectedBaseDate,
-    staleReason: stale
-      ? `Tesouro Direto data is stale (latest quote date: ${latestBaseDate}; expected at least ${expectedBaseDate}).`
-      : null,
+    staleReason,
+    missingCurrentBonds: missing,
+    warning,
   };
 }

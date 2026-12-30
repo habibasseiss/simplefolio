@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   compareReleaseOrder,
   DEFAULT_ROLLBACK_WINDOW_MS,
+  formatTesouroMissingBondsWarning,
   generateTesouroBondId,
   getSaoPauloDateParts,
   isValidIsoDate,
@@ -17,6 +18,7 @@ import {
   type TesouroBondManifestEntry,
   type TesouroHistoryCorrectionOverride,
   type TesouroManifest,
+  type TesouroMissingBond,
   type TesouroRetainedVersion,
   type TesouroStoredBond,
 } from "../../src/integrations/tesouro/manifest";
@@ -114,6 +116,7 @@ export interface RefreshReport {
   rowCount: number;
   bondCount: number;
   currentCount: number;
+  missingCurrentBonds: TesouroMissingBond[];
   rawBytes: number;
   rawSha256: string | null;
   spillFlushes: number;
@@ -126,6 +129,7 @@ export interface RefreshReport {
   cleanedOrphans: string[];
   overrideApplied?: AppliedOverrideAudit | null;
   elapsedMs: number;
+  warning?: string;
   reason?: string;
 }
 
@@ -1153,6 +1157,161 @@ function assertExactPriorDateCoverage(
   }
 }
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function evaluateCandidateLatestCoverage(
+  candidate: {
+    latestBaseDate: string;
+    rawSha256: string;
+    currentCount: number;
+    bonds: readonly TesouroBondManifestEntry[];
+  },
+  activeManifest: TesouroManifest | null,
+  previousFileBaseDate: string,
+  previousFileDateBondIds: ReadonlySet<string>,
+  options: {
+    minCurrentCoverageRatio: number;
+    nearMaturityDays: number;
+    allowMissingCurrentQuotes: boolean;
+    acknowledgedBondIds: ReadonlySet<string>;
+  },
+): TesouroMissingBond[] {
+  const diagnosticSuffix = `[candidate latestBaseDate=${candidate.latestBaseDate}, rawSha256=${candidate.rawSha256}, activeVersionId=${activeManifest?.versionId ?? "none"}]`;
+  const candidateById = new Map(candidate.bonds.map((b) => [b.id, b]));
+  const prevMissingById = new Map(
+    (activeManifest?.missingCurrentBonds ?? []).map((m) => [m.id, m]),
+  );
+
+  // Build the full set of unmatured bonds expected to have a quote on
+  // candidate.latestBaseDate:
+  // - Every unmatured bond quoted on activeManifest.latestBaseDate
+  // - Every previously missing unmatured bond carried forward in
+  //   activeManifest.missingCurrentBonds (prevents compounding losses and
+  //   enforces return once coupon windows end)
+  // - On initial publish (or when the CSV introduces intermediate days beyond
+  //   activeManifest.latestBaseDate), every unmatured bond quoted on
+  //   previousFileBaseDate
+  // Minus any bond explicitly acknowledged by a scoped one-time override.
+  const expectedById = new Map<
+    string,
+    { id: string; type: string; maturityDate: string }
+  >();
+
+  if (activeManifest) {
+    for (const prevBond of activeManifest.bonds) {
+      const wasExpected =
+        prevBond.maxBaseDate === activeManifest.latestBaseDate ||
+        prevMissingById.has(prevBond.id);
+      if (!wasExpected) continue;
+      if (prevBond.maturityDate <= candidate.latestBaseDate) continue;
+      if (options.acknowledgedBondIds.has(prevBond.id)) continue;
+      expectedById.set(prevBond.id, prevBond);
+    }
+
+    if (
+      previousFileBaseDate &&
+      previousFileBaseDate > activeManifest.latestBaseDate
+    ) {
+      for (const candBond of candidate.bonds) {
+        if (!previousFileDateBondIds.has(candBond.id)) continue;
+        if (candBond.maturityDate <= candidate.latestBaseDate) continue;
+        if (options.acknowledgedBondIds.has(candBond.id)) continue;
+        if (!expectedById.has(candBond.id)) {
+          expectedById.set(candBond.id, candBond);
+        }
+      }
+    }
+  } else if (previousFileBaseDate) {
+    for (const candBond of candidate.bonds) {
+      if (!previousFileDateBondIds.has(candBond.id)) continue;
+      if (candBond.maturityDate <= candidate.latestBaseDate) continue;
+      if (options.acknowledgedBondIds.has(candBond.id)) continue;
+      expectedById.set(candBond.id, candBond);
+    }
+  }
+
+  // Enforce current-quote coverage against ALL expected non-exempt bonds
+  // (including previously missing bonds and coupon bonds whose coupon window
+  // has now passed), unless an operator override explicitly allows it.
+  if (!options.allowMissingCurrentQuotes) {
+    const expectedNonExempt: Array<{
+      id: string;
+      type: string;
+      maturityDate: string;
+    }> = [];
+    for (const expectedBond of expectedById.values()) {
+      if (
+        !isBondExemptFromLatestQuote(
+          expectedBond,
+          candidate.latestBaseDate,
+          options.nearMaturityDays,
+        )
+      ) {
+        expectedNonExempt.push(expectedBond);
+      }
+    }
+
+    if (expectedNonExempt.length > 0) {
+      let covered = 0;
+      for (const expectedBond of expectedNonExempt) {
+        const candBond = candidateById.get(expectedBond.id);
+        if (candBond && candBond.maxBaseDate === candidate.latestBaseDate) {
+          covered++;
+        }
+      }
+      const minRequiredCurrent = Math.ceil(
+        expectedNonExempt.length * options.minCurrentCoverageRatio,
+      );
+      if (
+        covered < minRequiredCurrent ||
+        candidate.currentCount < minRequiredCurrent
+      ) {
+        throw new Error(
+          `Tesouro CSV current quotes coverage regression: only ${covered}/${expectedNonExempt.length} expected non-exempt bonds quoted on ${candidate.latestBaseDate} (total current quotes: ${candidate.currentCount}, required at least ${minRequiredCurrent}). ${diagnosticSuffix}`,
+        );
+      }
+    }
+  }
+
+  // Persist every expected unmatured bond (including coupon-window and
+  // near-maturity bonds until they actually return, mature, or are operator-
+  // acknowledged) that has no quote on candidate.latestBaseDate.
+  const missingCurrentBonds: TesouroMissingBond[] = [];
+  for (const candBond of candidate.bonds) {
+    if (!expectedById.has(candBond.id)) continue;
+    if (candBond.maxBaseDate === candidate.latestBaseDate) continue;
+    if (candBond.maturityDate <= candidate.latestBaseDate) continue;
+    const prevMissing = prevMissingById.get(candBond.id);
+    const firstMissingDate =
+      prevMissing && candBond.maxBaseDate < prevMissing.firstMissingDate
+        ? prevMissing.firstMissingDate
+        : candidate.latestBaseDate;
+    missingCurrentBonds.push({
+      id: candBond.id,
+      type: candBond.type,
+      maturityDate: candBond.maturityDate,
+      lastBaseDate: candBond.maxBaseDate,
+      firstMissingDate,
+    });
+  }
+
+  return missingCurrentBonds;
+}
+
+function doesOverrideAcknowledgeExistingMissing(
+  overrideMatched: boolean,
+  overrideRecord: OperatorOverrideRecord | null,
+  activeManifest: TesouroManifest,
+): boolean {
+  if (!overrideMatched || !overrideRecord) return false;
+  const ackIds = overrideRecord.override.acknowledgeMissingBondIds;
+  if (!ackIds || ackIds.length === 0) return false;
+  const existingMissing = activeManifest.missingCurrentBonds ?? [];
+  if (existingMissing.length === 0) return false;
+  const ackSet = new Set(ackIds);
+  return existingMissing.some((m) => ackSet.has(m.id));
+}
+
 async function validateReleaseAgainstActive(
   bucket: R2Bucket,
   candidate: {
@@ -1163,16 +1322,22 @@ async function validateReleaseAgainstActive(
     bonds: readonly TesouroBondManifestEntry[];
   },
   activeManifest: TesouroManifest,
+  previousFileBaseDate: string,
+  previousFileDateBondIds: ReadonlySet<string>,
   options: {
     minCoverageRatio: number;
     minCurrentCoverageRatio: number;
     nearMaturityDays: number;
     allowHistoryReduction: boolean;
     allowMissingCurrentQuotes: boolean;
+    acknowledgedBondIds: ReadonlySet<string>;
     verifiedDateSetsAgainstVersionId: string | null;
   },
   metrics: R2Metrics,
-): Promise<boolean> {
+): Promise<{
+  verifiedDateSets: boolean;
+  missingCurrentBonds: TesouroMissingBond[];
+}> {
   const diagnosticSuffix = `[candidate latestBaseDate=${candidate.latestBaseDate}, rawSha256=${candidate.rawSha256}, activeVersionId=${activeManifest.versionId}]`;
   const candidateById = new Map(candidate.bonds.map((b) => [b.id, b]));
   let verifiedDateSets =
@@ -1237,44 +1402,20 @@ async function validateReleaseAgainstActive(
     }
   }
 
-  // Every non-exempt bond that was quoted on activeManifest.latestBaseDate must
-  // still meet minCurrentCoverageRatio on candidate.latestBaseDate.
-  // Bonds that matured, are within nearMaturityDays of maturity, or are
-  // semi-annual coupon bonds within nearMaturityDays of a coupon date are exempt
-  // from requiring a quote on latestBaseDate (while retaining full prior history).
-  if (!options.allowMissingCurrentQuotes) {
-    const expectedActiveCurrent = activeManifest.bonds.filter(
-      (b) =>
-        b.maxBaseDate === activeManifest.latestBaseDate &&
-        !isBondExemptFromLatestQuote(
-          b,
-          candidate.latestBaseDate,
-          options.nearMaturityDays,
-        ),
-    );
-    if (expectedActiveCurrent.length > 0) {
-      let covered = 0;
-      for (const prevBond of expectedActiveCurrent) {
-        const candBond = candidateById.get(prevBond.id);
-        if (candBond && candBond.maxBaseDate === candidate.latestBaseDate) {
-          covered++;
-        }
-      }
-      const minRequiredCurrent = Math.ceil(
-        expectedActiveCurrent.length * options.minCurrentCoverageRatio,
-      );
-      if (
-        covered < minRequiredCurrent ||
-        candidate.currentCount < minRequiredCurrent
-      ) {
-        throw new Error(
-          `Tesouro CSV current quotes coverage regression: only ${covered}/${expectedActiveCurrent.length} active non-exempt bonds quoted on ${candidate.latestBaseDate} (total current quotes: ${candidate.currentCount}, required at least ${minRequiredCurrent}). ${diagnosticSuffix}`,
-        );
-      }
-    }
-  }
+  const missingCurrentBonds = evaluateCandidateLatestCoverage(
+    candidate,
+    activeManifest,
+    previousFileBaseDate,
+    previousFileDateBondIds,
+    {
+      minCurrentCoverageRatio: options.minCurrentCoverageRatio,
+      nearMaturityDays: options.nearMaturityDays,
+      allowMissingCurrentQuotes: options.allowMissingCurrentQuotes,
+      acknowledgedBondIds: options.acknowledgedBondIds,
+    },
+  );
 
-  return verifiedDateSets;
+  return { verifiedDateSets, missingCurrentBonds };
 }
 
 type ConditionalPromoteResult =
@@ -1446,15 +1587,22 @@ export async function refreshTesouro(
     existingActiveValidId,
   );
 
+  const existingMissingCount =
+    existingActive && !existingActivePoisoned
+      ? (existingActive.manifest.missingCurrentBonds?.length ?? 0)
+      : 0;
+
   // Skip download if active release is valid (not future-poisoned), already
   // covers today's expected target date (in America/Sao_Paulo, accounting for
-  // weekends and Brazilian holidays), and no matching one-time operator override
-  // targets this active version.
+  // weekends and Brazilian holidays), has no missing latest-day quotes for
+  // expected unmatured bonds (so later same-day runs can repair partial
+  // releases), and no matching one-time operator override targets this version.
   if (
     !options.force &&
     !overrideRequestsDownload &&
     existingActive &&
     !existingActivePoisoned &&
+    existingMissingCount === 0 &&
     existingActive.manifest.latestBaseDate >= targetBaseDate
   ) {
     await cleanupStaleOverrideIfNeeded(
@@ -1485,6 +1633,7 @@ export async function refreshTesouro(
       rowCount: existingActive.manifest.rowCount,
       bondCount: existingActive.manifest.bondCount,
       currentCount: existingActive.manifest.currentCount,
+      missingCurrentBonds: [],
       rawBytes: existingActive.manifest.rawBytes,
       rawSha256: existingActive.manifest.rawSha256,
       spillFlushes: 0,
@@ -1903,6 +2052,11 @@ export async function refreshTesouro(
     const initialAllowMissingCurrentQuotes =
       initialOverrideMatched &&
       (initialOverride!.override.allowMissingCurrentQuotes ?? true);
+    const initialAcknowledgedBondIds: ReadonlySet<string> =
+      initialOverrideMatched &&
+      initialOverride!.override.acknowledgeMissingBondIds?.length
+        ? new Set(initialOverride!.override.acknowledgeMissingBondIds)
+        : EMPTY_STRING_SET;
 
     // Early guard: reject older source data or unchanged content before finalization
     if (existingActive && !existingActivePoisoned) {
@@ -1924,6 +2078,7 @@ export async function refreshTesouro(
           rowCount: totalRowCount,
           bondCount: bondOrder.size,
           currentCount: 0,
+          missingCurrentBonds: [],
           rawBytes,
           rawSha256,
           spillFlushes,
@@ -1940,9 +2095,16 @@ export async function refreshTesouro(
         };
       }
 
+      const initialOverrideAcksMissing = doesOverrideAcknowledgeExistingMissing(
+        initialOverrideMatched,
+        initialOverride,
+        existingActive.manifest,
+      );
+
       if (
         latestBaseDate === existingActive.manifest.latestBaseDate &&
-        rawSha256 === existingActive.manifest.rawSha256
+        rawSha256 === existingActive.manifest.rawSha256 &&
+        !initialOverrideAcksMissing
       ) {
         await safeDeleteCandidatePrefix(
           bucket,
@@ -1970,6 +2132,11 @@ export async function refreshTesouro(
           null,
           metrics,
         );
+        const activeMissing = existingActive.manifest.missingCurrentBonds ?? [];
+        const activeWarning = formatTesouroMissingBondsWarning(
+          activeMissing,
+          existingActive.manifest.latestBaseDate,
+        );
         return {
           status: "unchanged",
           versionId: existingActive.manifest.versionId,
@@ -1978,6 +2145,7 @@ export async function refreshTesouro(
           rowCount: existingActive.manifest.rowCount,
           bondCount: existingActive.manifest.bondCount,
           currentCount: existingActive.manifest.currentCount,
+          missingCurrentBonds: activeMissing,
           rawBytes,
           rawSha256,
           spillFlushes,
@@ -1990,6 +2158,7 @@ export async function refreshTesouro(
           cleanedOrphans,
           overrideApplied: null,
           elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
+          ...(activeWarning ? { warning: activeWarning } : {}),
           reason: "Source CSV SHA-256 matches the active release.",
         };
       }
@@ -2028,8 +2197,7 @@ export async function refreshTesouro(
       order: number;
       row: TesouroStoredBond;
     }> = [];
-    let prevDayExpected = 0;
-    let prevDayCovered = 0;
+    const previousFileDateBondIds = new Set<string>();
 
     for (let bucketIdx = 0; bucketIdx < spillBuckets; bucketIdx++) {
       const bucketMap = new Map<string, TesouroStoredBond[]>();
@@ -2078,7 +2246,6 @@ export async function refreshTesouro(
           let hasCompra = false;
           let hasVenda = false;
           let hadPreviousFileDate = false;
-          let hadLatestBaseDate = false;
           let prevRowDate = "";
           const candDateSet = new Set<string>();
 
@@ -2102,7 +2269,6 @@ export async function refreshTesouro(
               hadPreviousFileDate = true;
             }
             if (row.baseDate === latestBaseDate) {
-              hadLatestBaseDate = true;
               currentRowsWithOrder.push({
                 order: bondOrder.get(bondId) ?? 0,
                 row,
@@ -2143,18 +2309,8 @@ export async function refreshTesouro(
           }
 
           const sample = rows[0]!;
-          if (
-            hadPreviousFileDate &&
-            !isBondExemptFromLatestQuote(
-              sample,
-              latestBaseDate,
-              nearMaturityDays,
-            )
-          ) {
-            prevDayExpected++;
-            if (hadLatestBaseDate) {
-              prevDayCovered++;
-            }
+          if (hadPreviousFileDate) {
+            previousFileDateBondIds.add(bondId);
           }
 
           const historyKey = `${versionPrefix}bonds/${bondId}.json`;
@@ -2207,21 +2363,11 @@ export async function refreshTesouro(
       );
     }
 
-    // Intra-file check protects even first publish against a truncated final day
-    if (!initialAllowMissingCurrentQuotes && prevDayExpected > 0) {
-      const minIntraFileCurrent = Math.ceil(
-        prevDayExpected * minCurrentCoverageRatio,
-      );
-      if (prevDayCovered < minIntraFileCurrent) {
-        throw new Error(
-          `Tesouro CSV current quotes coverage regression: only ${prevDayCovered}/${prevDayExpected} non-exempt bonds from ${previousFileBaseDate} have quotes on ${latestBaseDate} (required at least ${minIntraFileCurrent}). ${initialDiagnosticSuffix}`,
-        );
-      }
-    }
-
-    // Full per-bond & current-quote integrity validation against existing active manifest
+    // Full per-bond & current-quote integrity validation against existing active
+    // manifest (or intra-file previous day on initial publish / poisoned recovery)
+    let initialMissingCurrentBonds: TesouroMissingBond[];
     if (existingActive && !existingActivePoisoned) {
-      const verified = await validateReleaseAgainstActive(
+      const validation = await validateReleaseAgainstActive(
         bucket,
         {
           latestBaseDate,
@@ -2231,19 +2377,41 @@ export async function refreshTesouro(
           bonds: bondManifestEntries,
         },
         existingActive.manifest,
+        previousFileBaseDate,
+        previousFileDateBondIds,
         {
           minCoverageRatio,
           minCurrentCoverageRatio,
           nearMaturityDays,
           allowHistoryReduction: initialAllowHistoryReduction,
           allowMissingCurrentQuotes: initialAllowMissingCurrentQuotes,
+          acknowledgedBondIds: initialAcknowledgedBondIds,
           verifiedDateSetsAgainstVersionId,
         },
         metrics,
       );
-      if (verified) {
+      if (validation.verifiedDateSets) {
         verifiedDateSetsAgainstVersionId = existingActive.manifest.versionId;
       }
+      initialMissingCurrentBonds = validation.missingCurrentBonds;
+    } else {
+      initialMissingCurrentBonds = evaluateCandidateLatestCoverage(
+        {
+          latestBaseDate,
+          rawSha256,
+          currentCount: currentRows.length,
+          bonds: bondManifestEntries,
+        },
+        null,
+        previousFileBaseDate,
+        previousFileDateBondIds,
+        {
+          minCurrentCoverageRatio,
+          nearMaturityDays,
+          allowMissingCurrentQuotes: initialAllowMissingCurrentQuotes,
+          acknowledgedBondIds: initialAcknowledgedBondIds,
+        },
+      );
     }
 
     const currentPayload = JSON.stringify(currentRows);
@@ -2273,6 +2441,7 @@ export async function refreshTesouro(
       previousVersionId: null,
       retainedVersions: [],
       bonds: bondManifestEntries,
+      missingCurrentBonds: initialMissingCurrentBonds,
     });
 
     const immutableManifestPayload = JSON.stringify(baseManifest);
@@ -2349,9 +2518,44 @@ export async function refreshTesouro(
             latestBaseDate,
           },
         );
+        const initialPublishManifest: TesouroManifest =
+          existingActive && !existingActivePoisoned
+            ? tesouroManifestSchema.parse({
+                ...baseManifest,
+                missingCurrentBonds: evaluateCandidateLatestCoverage(
+                  {
+                    latestBaseDate,
+                    rawSha256,
+                    currentCount: currentRows.length,
+                    bonds: bondManifestEntries,
+                  },
+                  null,
+                  previousFileBaseDate,
+                  previousFileDateBondIds,
+                  {
+                    minCurrentCoverageRatio,
+                    nearMaturityDays,
+                    allowMissingCurrentQuotes:
+                      overrideMatchesInitial &&
+                      (activeOverrideRecord!.override
+                        .allowMissingCurrentQuotes ??
+                        true),
+                    acknowledgedBondIds:
+                      overrideMatchesInitial &&
+                      activeOverrideRecord!.override.acknowledgeMissingBondIds
+                        ?.length
+                        ? new Set(
+                            activeOverrideRecord!.override
+                              .acknowledgeMissingBondIds,
+                          )
+                        : EMPTY_STRING_SET,
+                  },
+                ),
+              })
+            : baseManifest;
         const promoteResult = await tryConditionalPromotePut(
           bucket,
-          baseManifest,
+          initialPublishManifest,
           { etagDoesNotMatch: "*" },
           versionId,
           metrics,
@@ -2397,6 +2601,7 @@ export async function refreshTesouro(
           rowCount: totalRowCount,
           bondCount: bondManifestEntries.length,
           currentCount: currentRows.length,
+          missingCurrentBonds: [],
           rawBytes,
           rawSha256,
           spillFlushes,
@@ -2410,42 +2615,6 @@ export async function refreshTesouro(
           overrideApplied: null,
           elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
           reason: `Release ${versionId} was already superseded and retained by ${activeManifest.versionId}.`,
-        };
-      }
-
-      if (
-        !latestActivePoisoned &&
-        baseManifest.latestBaseDate === activeManifest.latestBaseDate &&
-        baseManifest.rawSha256 === activeManifest.rawSha256
-      ) {
-        await safeDeleteCandidatePrefix(
-          bucket,
-          versionId,
-          versionPrefix,
-          metrics,
-        );
-        return {
-          status: "unchanged",
-          versionId: activeManifest.versionId,
-          previousVersionId: activeManifest.previousVersionId,
-          latestBaseDate: activeManifest.latestBaseDate,
-          rowCount: activeManifest.rowCount,
-          bondCount: activeManifest.bondCount,
-          currentCount: activeManifest.currentCount,
-          rawBytes,
-          rawSha256,
-          spillFlushes,
-          spillObjectsWritten,
-          r2PutCount: metrics.put,
-          r2GetCount: metrics.get,
-          r2HeadCount: metrics.head,
-          r2DeleteCount: metrics.del,
-          cleanedVersions: [],
-          cleanedOrphans: [],
-          overrideApplied: null,
-          elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
-          reason:
-            "Concurrent release already promoted identical CSV content.",
         };
       }
 
@@ -2463,10 +2632,65 @@ export async function refreshTesouro(
       const promoteAllowMissingCurrentQuotes =
         overrideMatchesActive &&
         (activeOverrideRecord!.override.allowMissingCurrentQuotes ?? true);
+      const promoteAcknowledgedBondIds: ReadonlySet<string> =
+        overrideMatchesActive &&
+        activeOverrideRecord!.override.acknowledgeMissingBondIds?.length
+          ? new Set(activeOverrideRecord!.override.acknowledgeMissingBondIds)
+          : EMPTY_STRING_SET;
+      const promoteOverrideAcksMissing = doesOverrideAcknowledgeExistingMissing(
+        overrideMatchesActive,
+        activeOverrideRecord,
+        activeManifest,
+      );
+
+      if (
+        !latestActivePoisoned &&
+        baseManifest.latestBaseDate === activeManifest.latestBaseDate &&
+        baseManifest.rawSha256 === activeManifest.rawSha256 &&
+        !promoteOverrideAcksMissing
+      ) {
+        await safeDeleteCandidatePrefix(
+          bucket,
+          versionId,
+          versionPrefix,
+          metrics,
+        );
+        const activeMissing = activeManifest.missingCurrentBonds ?? [];
+        const activeWarning = formatTesouroMissingBondsWarning(
+          activeMissing,
+          activeManifest.latestBaseDate,
+        );
+        return {
+          status: "unchanged",
+          versionId: activeManifest.versionId,
+          previousVersionId: activeManifest.previousVersionId,
+          latestBaseDate: activeManifest.latestBaseDate,
+          rowCount: activeManifest.rowCount,
+          bondCount: activeManifest.bondCount,
+          currentCount: activeManifest.currentCount,
+          missingCurrentBonds: activeMissing,
+          rawBytes,
+          rawSha256,
+          spillFlushes,
+          spillObjectsWritten,
+          r2PutCount: metrics.put,
+          r2GetCount: metrics.get,
+          r2HeadCount: metrics.head,
+          r2DeleteCount: metrics.del,
+          cleanedVersions: [],
+          cleanedOrphans: [],
+          overrideApplied: null,
+          elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
+          ...(activeWarning ? { warning: activeWarning } : {}),
+          reason:
+            "Concurrent release already promoted identical CSV content.",
+        };
+      }
 
       if (
         !latestActivePoisoned &&
         !promoteAllowHistoryReduction &&
+        !promoteOverrideAcksMissing &&
         compareReleaseOrder(baseManifest, activeManifest) <= 0
       ) {
         await safeDeleteCandidatePrefix(
@@ -2483,6 +2707,7 @@ export async function refreshTesouro(
           rowCount: totalRowCount,
           bondCount: bondManifestEntries.length,
           currentCount: currentRows.length,
+          missingCurrentBonds: [],
           rawBytes,
           rawSha256,
           spillFlushes,
@@ -2500,8 +2725,9 @@ export async function refreshTesouro(
       }
 
       // Re-verify full per-bond exact date-set & current-quote integrity against newly observed active manifest
+      let promoteMissingCurrentBonds: TesouroMissingBond[];
       if (!latestActivePoisoned) {
-        const verified = await validateReleaseAgainstActive(
+        const validation = await validateReleaseAgainstActive(
           bucket,
           {
             latestBaseDate,
@@ -2511,19 +2737,41 @@ export async function refreshTesouro(
             bonds: bondManifestEntries,
           },
           activeManifest,
+          previousFileBaseDate,
+          previousFileDateBondIds,
           {
             minCoverageRatio,
             minCurrentCoverageRatio,
             nearMaturityDays,
             allowHistoryReduction: promoteAllowHistoryReduction,
             allowMissingCurrentQuotes: promoteAllowMissingCurrentQuotes,
+            acknowledgedBondIds: promoteAcknowledgedBondIds,
             verifiedDateSetsAgainstVersionId,
           },
           metrics,
         );
-        if (verified) {
+        if (validation.verifiedDateSets) {
           verifiedDateSetsAgainstVersionId = activeManifest.versionId;
         }
+        promoteMissingCurrentBonds = validation.missingCurrentBonds;
+      } else {
+        promoteMissingCurrentBonds = evaluateCandidateLatestCoverage(
+          {
+            latestBaseDate,
+            rawSha256,
+            currentCount: currentRows.length,
+            bonds: bondManifestEntries,
+          },
+          null,
+          previousFileBaseDate,
+          previousFileDateBondIds,
+          {
+            minCurrentCoverageRatio,
+            nearMaturityDays,
+            allowMissingCurrentQuotes: false,
+            acknowledgedBondIds: EMPTY_STRING_SET,
+          },
+        );
       }
 
       const retainedVersions: TesouroRetainedVersion[] = [
@@ -2542,6 +2790,7 @@ export async function refreshTesouro(
         ...baseManifest,
         previousVersionId: activeManifest.versionId,
         retainedVersions,
+        missingCurrentBonds: promoteMissingCurrentBonds,
       });
 
       const promoteResult = await tryConditionalPromotePut(
@@ -2609,6 +2858,12 @@ export async function refreshTesouro(
       metrics,
     );
 
+    const promotedMissing = promotedManifest.missingCurrentBonds ?? [];
+    const promotedWarning = formatTesouroMissingBondsWarning(
+      promotedMissing,
+      promotedManifest.latestBaseDate,
+    );
+
     return {
       status: "published",
       versionId: promotedManifest.versionId,
@@ -2617,6 +2872,7 @@ export async function refreshTesouro(
       rowCount: promotedManifest.rowCount,
       bondCount: promotedManifest.bondCount,
       currentCount: promotedManifest.currentCount,
+      missingCurrentBonds: promotedMissing,
       rawBytes: promotedManifest.rawBytes,
       rawSha256: promotedManifest.rawSha256,
       spillFlushes,
@@ -2629,6 +2885,7 @@ export async function refreshTesouro(
       cleanedOrphans,
       overrideApplied: appliedOverride,
       elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      ...(promotedWarning ? { warning: promotedWarning } : {}),
     };
   } catch (error) {
     if (activeRawUploader) {

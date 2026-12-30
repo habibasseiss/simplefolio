@@ -16,6 +16,7 @@ import {
   tesouroManifestSchema,
   tesouroStoredBondSchema,
   type TesouroManifest,
+  type TesouroMissingBond,
   type TesouroStoredBond,
 } from "./manifest";
 
@@ -326,6 +327,7 @@ export async function queryTesouroBondsFromBucket(
     manifest.latestBaseDate,
     now,
     DEFAULT_PUBLICATION_CUTOFF_HOUR_BRT,
+    manifest.missingCurrentBonds ?? [],
   );
 
   const searchLower = title?.toLowerCase();
@@ -398,6 +400,14 @@ export async function queryTesouroBondsFromBucket(
       status: freshness.status,
       stale: freshness.stale,
       ...(freshness.staleReason ? { staleReason: freshness.staleReason } : {}),
+      ...(freshness.incomplete
+        ? {
+            incomplete: true,
+            missingCurrentCount: freshness.missingCurrentBonds.length,
+            missingCurrentBonds: freshness.missingCurrentBonds,
+          }
+        : {}),
+      ...(freshness.warning ? { warning: freshness.warning } : {}),
       versionId: manifest.versionId,
       publishedAt: manifest.publishedAt,
     },
@@ -414,11 +424,14 @@ export async function queryTesouroBonds(
 }
 
 export interface TesouroDatasetStatus {
-  status: "current" | "stale" | "unavailable";
+  status: "current" | "partial" | "stale" | "unavailable";
   stale: boolean;
+  incomplete: boolean;
   latestBaseDate: string | null;
   expectedBaseDate: string;
   staleReason: string | null;
+  warning: string | null;
+  missingCurrentBonds: TesouroMissingBond[];
   versionId: string | null;
   publishedAt: string | null;
   error?: string;
@@ -443,13 +456,17 @@ export async function getTesouroStatusFromBucket(
       manifest.latestBaseDate,
       now,
       DEFAULT_PUBLICATION_CUTOFF_HOUR_BRT,
+      manifest.missingCurrentBonds ?? [],
     );
     return {
       status: freshness.status,
       stale: freshness.stale,
+      incomplete: freshness.incomplete,
       latestBaseDate: manifest.latestBaseDate,
       expectedBaseDate: freshness.expectedBaseDate,
       staleReason: freshness.staleReason,
+      warning: freshness.warning,
+      missingCurrentBonds: freshness.missingCurrentBonds,
       versionId: manifest.versionId,
       publishedAt: manifest.publishedAt,
     };
@@ -457,9 +474,12 @@ export async function getTesouroStatusFromBucket(
     return {
       status: "unavailable",
       stale: false,
+      incomplete: false,
       latestBaseDate: null,
       expectedBaseDate,
       staleReason: null,
+      warning: null,
+      missingCurrentBonds: [],
       versionId: null,
       publishedAt: null,
       error: error instanceof Error ? error.message : String(error),
@@ -482,9 +502,12 @@ export async function getTesouroStatus(
     return {
       status: "unavailable",
       stale: false,
+      incomplete: false,
       latestBaseDate: null,
       expectedBaseDate,
       staleReason: null,
+      warning: null,
+      missingCurrentBonds: [],
       versionId: null,
       publishedAt: null,
       error: error instanceof Error ? error.message : String(error),

@@ -3,11 +3,14 @@
  * Preserves the legacy `fetchTesouroBonds` contract and response types.
  */
 
+import type { TesouroMissingBond } from "./manifest";
 import {
   getTesouroStatus,
   queryTesouroBonds,
   type TesouroDatasetStatus,
 } from "./storage";
+
+export type { TesouroMissingBond };
 
 export interface TesouroBond {
   id: string;
@@ -36,12 +39,20 @@ export interface TesouroBondQuoteMeta {
   totalPages: number;
   source: string;
   fileDate: string;
-  /** Explicit release freshness status ("current" | "stale"). */
-  status?: "current" | "stale";
+  /** Explicit release freshness status ("current" | "partial" | "stale"). */
+  status?: "current" | "partial" | "stale";
   /** True when the active R2 release lags the expected Brazilian business day. */
   stale?: boolean;
   /** Human-readable explanation when `stale` is true. */
   staleReason?: string;
+  /** True when expected unmatured bonds are missing latest-day quotes. */
+  incomplete?: boolean;
+  /** Count of expected unmatured bonds missing latest-day quotes. */
+  missingCurrentCount?: number;
+  /** Expected unmatured bonds missing latest-day quotes. */
+  missingCurrentBonds?: TesouroMissingBond[];
+  /** Combined human-readable staleness and/or missing-quote warning. */
+  warning?: string;
   /** Immutable R2 release identifier serving this query. */
   versionId?: string;
   /** ISO UTC publication timestamp of the active release. */

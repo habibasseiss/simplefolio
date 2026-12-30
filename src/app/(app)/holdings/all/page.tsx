@@ -50,8 +50,13 @@ export default async function AllHoldingsPage({
   )
   const tesouroStatus = hasTesouroBonds ? await getTesouroFreshness() : null
   const warnings = [...portfolio.warnings]
-  if (tesouroStatus?.status === "stale" && tesouroStatus.staleReason) {
-    warnings.push(tesouroStatus.staleReason)
+  const tesouroWarning = tesouroStatus?.warning ?? tesouroStatus?.staleReason
+  if (
+    (tesouroStatus?.status === "stale" ||
+      tesouroStatus?.status === "partial") &&
+    tesouroWarning
+  ) {
+    warnings.push(tesouroWarning)
   } else if (tesouroStatus?.status === "unavailable") {
     warnings.push(
       "Tesouro Direto quote data is currently unavailable. Bond sync and live bond lookup may fail until the next ingestion succeeds.",

@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 
+function toAsciiHeaderValue(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * GET /api/tesouro/bonds
  *
@@ -13,9 +22,11 @@ import { fetchTesouroBonds } from "@/integrations/tesouro/client";
  *   type   — "compra" | "venda" (default: "compra")
  *
  * Freshness headers:
- *   X-Tesouro-Status       — "current" | "stale" | "unavailable"
- *   X-Tesouro-Latest-Date  — latest source quote date (YYYY-MM-DD)
- *   X-Tesouro-Stale-Reason — explanation when X-Tesouro-Status is "stale"
+ *   X-Tesouro-Status        — "current" | "partial" | "stale" | "unavailable"
+ *   X-Tesouro-Latest-Date   — latest source quote date (YYYY-MM-DD)
+ *   X-Tesouro-Stale-Reason  — explanation when X-Tesouro-Status is "stale"
+ *   X-Tesouro-Warning       — ASCII-safe warning for stale or partial releases
+ *   X-Tesouro-Missing-Count — number of expected unmatured bonds missing latest quotes
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -39,13 +50,24 @@ export async function GET(request: Request) {
       taxaCompra: b.taxaCompra,
     }));
 
+    const status =
+      meta.status ??
+      (meta.stale ? "stale" : meta.incomplete ? "partial" : "current");
     const headers: Record<string, string> = {
       "Cache-Control": "no-store",
-      "X-Tesouro-Status": meta.status ?? (meta.stale ? "stale" : "current"),
+      "X-Tesouro-Status": status,
       "X-Tesouro-Latest-Date": meta.fileDate,
     };
     if (meta.stale && meta.staleReason) {
-      headers["X-Tesouro-Stale-Reason"] = meta.staleReason;
+      headers["X-Tesouro-Stale-Reason"] = toAsciiHeaderValue(meta.staleReason);
+    }
+    const warning =
+      meta.warning ?? (meta.stale ? meta.staleReason : undefined);
+    if (warning) {
+      headers["X-Tesouro-Warning"] = toAsciiHeaderValue(warning);
+    }
+    if (meta.missingCurrentCount && meta.missingCurrentCount > 0) {
+      headers["X-Tesouro-Missing-Count"] = String(meta.missingCurrentCount);
     }
 
     return NextResponse.json(result, { headers });

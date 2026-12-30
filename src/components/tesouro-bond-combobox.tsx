@@ -14,7 +14,7 @@ export interface BondResult {
 }
 
 interface TesouroStatusNotice {
-  status: "current" | "stale" | "unavailable";
+  status: "current" | "partial" | "stale" | "unavailable";
   latestDate: string | null;
   reason: string | null;
 }
@@ -37,13 +37,25 @@ function readStatusFromResponse(res: Response): TesouroStatusNotice {
   const statusHeader = res.headers.get("X-Tesouro-Status");
   const latestDate = res.headers.get("X-Tesouro-Latest-Date");
   const staleReason = res.headers.get("X-Tesouro-Stale-Reason");
+  const warningHeader = res.headers.get("X-Tesouro-Warning");
+  const missingCount = res.headers.get("X-Tesouro-Missing-Count");
   if (statusHeader === "stale") {
     return {
       status: "stale",
       latestDate,
       reason:
+        warningHeader ??
         staleReason ??
         `Tesouro Direto quotes are stale${latestDate ? ` (latest data: ${latestDate})` : ""}.`,
+    };
+  }
+  if (statusHeader === "partial") {
+    return {
+      status: "partial",
+      latestDate,
+      reason:
+        warningHeader ??
+        `Tesouro Direto quotes are incomplete${missingCount ? ` (${missingCount} unmatured bond(s) missing latest quotes)` : ""}${latestDate ? ` for ${latestDate}` : ""}.`,
     };
   }
   return { status: "current", latestDate, reason: null };
@@ -183,15 +195,17 @@ export function TesouroBondCombobox({
         autoComplete="off"
       />
 
-      {statusNotice?.status === "stale" && statusNotice.reason && (
-        <p
-          role="status"
-          className="mt-1.5 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
-        >
-          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-          <span>{statusNotice.reason}</span>
-        </p>
-      )}
+      {(statusNotice?.status === "stale" ||
+        statusNotice?.status === "partial") &&
+        statusNotice.reason && (
+          <p
+            role="status"
+            className="mt-1.5 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+          >
+            <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+            <span>{statusNotice.reason}</span>
+          </p>
+        )}
 
       {statusNotice?.status === "unavailable" && statusNotice.reason && (
         <p

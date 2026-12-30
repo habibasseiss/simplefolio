@@ -128,4 +128,42 @@ describe("GET /api/tesouro/bonds", () => {
     expect(res.headers.get("X-Tesouro-Status")).toBe("unavailable");
     expect(await res.json()).toEqual({ error: "Failed to fetch bond quotes" });
   });
+
+  it("surfaces partial status and ASCII-safe warning headers when unmatured bonds are missing latest quotes", async () => {
+    mockFetchTesouroBonds.mockResolvedValue({
+      meta: {
+        page: 1,
+        limit: 50,
+        total: 1,
+        totalPages: 1,
+        source: "compra",
+        fileDate: "2025-12-02",
+        status: "partial",
+        stale: false,
+        incomplete: true,
+        missingCurrentCount: 2,
+        warning:
+          "Tesouro Direto release for 2025-12-02 is missing latest quotes for 2 unmatured bonds (Tesouro Pré-fixado 2029, Tesouro IPCA+ 2035).",
+      },
+      data: [
+        {
+          id: "abc123",
+          type: "Tesouro Selic 2029",
+          maturityDate: "2029-03-01",
+          baseDate: "2025-12-02",
+          taxaCompra: 0.1,
+          puCompra: 15000.5,
+          puBase: 14950,
+        },
+      ],
+    });
+
+    const res = await GET(new Request("http://localhost/api/tesouro/bonds"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Tesouro-Status")).toBe("partial");
+    expect(res.headers.get("X-Tesouro-Latest-Date")).toBe("2025-12-02");
+    expect(res.headers.get("X-Tesouro-Missing-Count")).toBe("2");
+    expect(res.headers.get("X-Tesouro-Warning")).toContain("Pre-fixado 2029");
+    expect(await res.json()).toHaveLength(1);
+  });
 });

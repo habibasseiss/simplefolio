@@ -57,6 +57,9 @@ export function toWeeklyPrices(
 
 async function getFreshnessWarning(): Promise<string | null> {
   const status = await getTesouroFreshness();
+  if (status.warning) {
+    return status.warning;
+  }
   if (status.status === "stale") {
     return (
       status.staleReason ??
