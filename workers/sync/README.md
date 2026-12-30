@@ -4,7 +4,7 @@ Private scheduled Cloudflare Worker that triggers Simplefolio's daily sync (`POS
 
 > **Status — Pre-Cutover Gates Not Yet Executed**
 >
-> Everything below under **Cloudflare Access Policies**, **Secret Provisioning**, **Staging Verification**, and **Monitoring / Missed-Run Alerts** documents **pre-cutover gates** to execute during staging and deployment. No remote Cloudflare account changes, secrets, Access policies, deployments, or enabled schedules have been applied in this repository.
+> Everything below under **Cloudflare Access Policies**, **Secret Provisioning**, **Staging Verification**, and **Monitoring / Missed-Run Alerts** documents **pre-cutover gates** to execute during staging and deployment. The production D1 database, R2 bucket and Tesouro publisher (schedule disabled) exist; neither the app nor the sync Worker is deployed, and no secret, Access policy or schedule has been set up from this repository (`docs/cloudflare-operations.md`, status).
 
 ---
 
@@ -96,7 +96,7 @@ Use **distinct secrets per environment** (staging vs production). Never commit s
 2. **Non-secret app `vars` in `wrangler.jsonc`** (already configured with existing semantics):
    - `CURRENCIES`: `"USD,BRL"` (first entry is default display currency)
    - `NRA_TAX`: `"0.30"` (non-US resident dividend withholding tax rate)
-   - `MAINTENANCE_MODE`: `"false"` (toggle to `"true"` during cutover write freeze)
+   - `MAINTENANCE_MODE`: `"true"` in production, the safe default until cutover is accepted (`--unfreeze` overrides it); `"false"` elsewhere
    - `CRON_INTERNAL_ONLY`: `"true"` (enforce service-binding-only cron ingress)
 3. **Agent Access Service Token credentials**:
    - Store `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, and `SIMPLEFOLIO_ACCESS_HOST` **only** on the agent client machine.

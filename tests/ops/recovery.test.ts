@@ -126,7 +126,7 @@ describe("encrypted backup", () => {
 
   it("refuses a remote backup of an unprovisioned environment or without an off-site copy", async () => {
     const dump = vi.fn();
-    for (const argv of [["--env", "production", "--offsite", join(scratch, "o")], ["--env", "typo"], []]) {
+    for (const argv of [["--env", "staging", "--offsite", join(scratch, "o")], ["--env", "typo"], []]) {
       expect(await runBackupCli(argv, { env, dump })).toBe(2);
     }
     expect(dump).not.toHaveBeenCalled();

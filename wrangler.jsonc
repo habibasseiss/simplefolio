@@ -44,7 +44,7 @@
     "CRON_INTERNAL_ONLY": "true"
   },
   // Named environments. Bindings and vars are not inherited, so each repeats them.
-  // `database_id` is deliberately absent: add the real UUID after provisioning.
+  // Only production has a `database_id`; staging is not provisioned.
   // `npm run deploy:<env>` refuses to run without it (docs/cloudflare-operations.md).
   "env": {
     "staging": {
@@ -85,6 +85,7 @@
         {
           "binding": "DB",
           "database_name": "simplefolio-production",
+          "database_id": "cdf30eab-a4f1-460b-831e-00d6423713bd",
           "migrations_dir": "migrations",
           "migrations_pattern": "migrations/*.sql"
         }
@@ -95,7 +96,9 @@
       "vars": {
         "CURRENCIES": "USD,BRL",
         "NRA_TAX": "0.30",
-        "MAINTENANCE_MODE": "false",
+        // Safe default: keep "true" through cutover. `--unfreeze` overrides it for
+        // one upload, and a normal deploy refuses while this is on.
+        "MAINTENANCE_MODE": "true",
         "CRON_INTERNAL_ONLY": "true"
       }
     }

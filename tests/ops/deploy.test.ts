@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runDeployCli, type DeploySteps } from "../../scripts/deploy";
+import { appDeployArgs, runDeployCli, type DeploySteps } from "../../scripts/deploy";
 import {
   checkEnvironment,
   CONFIG_PATHS,
@@ -14,10 +14,12 @@ import {
 const scratch = mkdtempSync(join(tmpdir(), "simplefolio-deploy-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-// Synthetic identifiers; no real resource is named anywhere in this repository.
+// Synthetic identifiers that the tests put in place of the real ones.
 const STAGING_ID = "11111111-2222-4333-8444-555555555555";
 const PRODUCTION_ID = "99999999-8888-4777-8666-555555555555";
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
+// The provisioned simplefolio-production database. An identifier, not a secret.
+const COMMITTED_PRODUCTION_ID = "cdf30eab-a4f1-460b-831e-00d6423713bd";
 
 /** The reviewed configuration plus the UUIDs an operator adds. */
 function provisioned(): Configs {
@@ -40,10 +42,20 @@ const problemsOf = (configs: Configs, env = "staging", id: string | undefined = 
   checkEnvironment(configs, env, id).problems.join("\n");
 
 describe("named environments", () => {
-  it("refuses the committed configuration, which names no real database", () => {
-    for (const env of ["staging", "production"]) {
-      expect(problemsOf(loadConfigs(), env)).toContain("no real database_id");
-    }
+  it("commits a real database for production only", () => {
+    expect(problemsOf(loadConfigs(), "staging")).toContain("no real database_id");
+    expect(problemsOf(loadConfigs(), "production", COMMITTED_PRODUCTION_ID)).toBe("");
+  });
+
+  it("refuses the committed production database when another UUID is expected", () => {
+    expect(problemsOf(loadConfigs(), "production", PRODUCTION_ID)).toContain("not the expected one");
+  });
+
+  it("starts production frozen, with no route", () => {
+    const production = loadConfigs().app.env!.production;
+    expect(production.vars?.MAINTENANCE_MODE).toBe("true");
+    expect(production.route).toBeUndefined();
+    expect(production.routes).toBeUndefined();
   });
 
   it("accepts a provisioned environment whose UUID is confirmed", () => {
@@ -88,6 +100,16 @@ describe("named environments", () => {
     expect(checkEnvironment(provisioned(), "staging", undefined).problems).not.toHaveLength(0);
     expect(problemsOf(provisioned(), "staging", PRODUCTION_ID)).toContain("not the expected one");
     expect(problemsOf(provisioned(), "prod")).toContain("Unknown environment");
+  });
+});
+
+describe("app upload arguments", () => {
+  it.each<[boolean | undefined, string[]]>([
+    [true, ["--var", "MAINTENANCE_MODE:true"]],
+    [false, ["--var", "MAINTENANCE_MODE:false"]],
+    [undefined, []],
+  ])("sets maintenance %s explicitly or leaves the configured value", (maintenance, extra) => {
+    expect(appDeployArgs("production", maintenance)).toEqual(["deploy", "--env", "production", ...extra]);
   });
 });
 
@@ -184,8 +206,17 @@ describe("deploy CLI", () => {
     expect(calls).toEqual([]);
   });
 
-  it("refuses the committed configuration", async () => {
+  it("refuses the committed staging configuration, which is not provisioned", async () => {
     expect(await deploy(apply, { configPaths: CONFIG_PATHS })).toBe(2);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses the committed production database under another expected UUID", async () => {
+    const argv = [
+      "--env", "production", "--apply", "--confirm", "simplefolio-production",
+      "--database-id", PRODUCTION_ID,
+    ];
+    expect(await deploy(argv, { configPaths: CONFIG_PATHS })).toBe(2);
     expect(calls).toEqual([]);
   });
 
@@ -207,5 +238,52 @@ describe("deploy CLI", () => {
     expect(await deploy(apply)).toBe(1);
     expect(calls).not.toContain("app");
     expect(calls).not.toContain("sync");
+  });
+
+  describe("with production frozen in the committed configuration", () => {
+    const production = [
+      "--env", "production", "--apply", "--confirm", "simplefolio-production",
+      "--database-id", PRODUCTION_ID,
+    ];
+    let requested: (boolean | undefined)[];
+    /** The app serves whatever the upload asked for, else the configured "true". */
+    const frozenSteps = (): DeploySteps => ({
+      ...steps,
+      deployApp: async (_target, maintenance) => {
+        requested.push(maintenance);
+        calls.push("app");
+      },
+      liveState: async () =>
+        requested.length
+          ? { frozen: requested[0] ?? true, latestIsDeployed: true, deploymentIds: ["d1"] }
+          : undefined,
+    });
+    beforeEach(() => {
+      requested = [];
+      remoteId = PRODUCTION_ID;
+    });
+
+    it.each(["true", "1", " ON "])("refuses a normal deploy of MAINTENANCE_MODE %j before any step", async (value) => {
+      const configs = provisioned();
+      configs.app.env!.production.vars!.MAINTENANCE_MODE = value;
+      const configPaths = write(configs, "frozen");
+      expect(await deploy(production, { steps: frozenSteps(), configPaths })).toBe(2);
+      expect(calls).toEqual([]);
+      expect(errors.join()).toMatch(/--maintenance.*--unfreeze/);
+    });
+
+    it.each<[string, boolean]>([["--maintenance", true], ["--unfreeze", false]])(
+      "%s asks for that state explicitly",
+      async (flag, maintenance) => {
+        expect(await deploy([...production, flag], { steps: frozenSteps() })).toBe(0);
+        expect(requested).toEqual([maintenance]);
+        expect(calls).toContain("sync");
+      },
+    );
+
+    it("still checks the configuration without --apply", async () => {
+      expect(await deploy(["--env", "production", "--database-id", PRODUCTION_ID])).toBe(0);
+      expect(calls).toEqual([]);
+    });
   });
 });

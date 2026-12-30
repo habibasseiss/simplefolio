@@ -28,7 +28,7 @@ import {
 } from "./migration/shared";
 import { applyMigrations, createIsolatedProject, runWrangler } from "./migration/wrangler";
 import { deployToolEnv, gitEnv } from "./ops/child-env";
-import { createCloudflareApi, type LiveState } from "./ops/cloudflare-api";
+import { createCloudflareApi, isOn, type LiveState } from "./ops/cloudflare-api";
 import {
   checkEnvironment,
   CONFIG_PATHS,
@@ -50,7 +50,8 @@ export interface DeploySteps {
   migrate(target: EnvironmentTarget): Promise<void>;
   deployPublisher(target: EnvironmentTarget): Promise<void>;
   activeRelease(target: EnvironmentTarget): Promise<unknown>;
-  deployApp(target: EnvironmentTarget, maintenance: boolean): Promise<void>;
+  /** `maintenance` overrides MAINTENANCE_MODE; `undefined` keeps the configured value. */
+  deployApp(target: EnvironmentTarget, maintenance: boolean | undefined): Promise<void>;
   deploySync(target: EnvironmentTarget): Promise<void>;
   liveState(worker: string): Promise<LiveState | undefined>;
   freeze(worker: string): Promise<void>;
@@ -72,7 +73,7 @@ const RECHECK =
 async function deployAppChecked(
   steps: DeploySteps,
   target: EnvironmentTarget,
-  maintenance: boolean,
+  maintenance: boolean | undefined,
   before: LiveState | undefined,
 ): Promise<void> {
   let failure: { error: unknown } | undefined;
@@ -88,8 +89,9 @@ async function deployAppChecked(
     // A failed upload that deployed nothing leaves nothing to repair.
     if (failure && (added === 0 || (!before && !after))) clean = true;
     else {
+      // A normal deploy is only accepted writable, like its configuration.
       clean =
-        !!after && added === 1 && after.latestIsDeployed && (!maintenance || after.frozen);
+        !!after && added === 1 && after.latestIsDeployed && after.frozen === (maintenance ?? false);
     }
   } catch {
     // Unverified counts as changed.
@@ -102,7 +104,7 @@ async function deployAppChecked(
       restored = false;
     }
     throw new MigrationError(
-      `${target.appName}: another deployment or freeze may have happened during the upload, or the result cannot be verified. ` +
+      `${target.appName}: another deployment or freeze may have happened during the upload, the maintenance state is not the requested one, or the result cannot be verified. ` +
         (restored
           ? "Maintenance was restored. "
           : "The app is NOT confirmed frozen: block writes outside the Worker now. ") +
@@ -157,6 +159,13 @@ async function output(command: string, args: string[], env: NodeJS.ProcessEnv): 
 
 const wranglerBin = resolve(REPO_ROOT, "node_modules/.bin/wrangler");
 
+export function appDeployArgs(env: string, maintenance: boolean | undefined): string[] {
+  return [
+    "deploy", "--env", env,
+    ...(maintenance === undefined ? [] : ["--var", `MAINTENANCE_MODE:${maintenance}`]),
+  ];
+}
+
 const realSteps: DeploySteps = {
   build: () => runGuardedCfBuild(REPO_ROOT),
   verifyBuild: () => assertVerifiedBuild(REPO_ROOT),
@@ -190,10 +199,7 @@ const realSteps: DeploySteps = {
     }
   },
   deployApp: (target, maintenance) =>
-    run("opennextjs-cloudflare", [
-      "deploy", "--env", target.env,
-      ...(maintenance ? ["--var", "MAINTENANCE_MODE:true"] : []),
-    ]),
+    run("opennextjs-cloudflare", appDeployArgs(target.env, maintenance)),
   deploySync: (target) =>
     run("wrangler", ["deploy", "--config", CONFIG_PATHS.sync, "--env", target.env]),
   liveState: (worker) => api().liveState(worker),
@@ -309,8 +315,9 @@ export async function runDeployCli(
       return;
     }
 
+    const configs = loadConfigs(configPaths);
     const checked = checkEnvironment(
-      loadConfigs(configPaths),
+      configs,
       values["--env"] ?? "",
       values["--database-id"] ?? env.D1_DATABASE_ID,
     );
@@ -331,10 +338,17 @@ export async function runDeployCli(
       return;
     }
     confirmed(target.appName);
+    const maintenance = flags.has("--maintenance") ? true : flags.has("--unfreeze") ? false : undefined;
+    // A normal deploy uploads the configured value, which would freeze a live app.
+    if (maintenance === undefined && isOn(String(configs.app.env?.[target.env]?.vars?.MAINTENANCE_MODE))) {
+      throw new MigrationError(
+        `env.${target.env} configures MAINTENANCE_MODE on. Pass --maintenance to deploy frozen, or --unfreeze.`,
+        2,
+      );
+    }
     const assertNotHeld = async () => {
       const live = await steps.liveState(target.appName);
-      const explicit = flags.has("--maintenance") || flags.has("--unfreeze");
-      if (!explicit && live && (live.frozen || !live.latestIsDeployed)) {
+      if (maintenance === undefined && live && (live.frozen || !live.latestIsDeployed)) {
         throw new MigrationError(
           `${target.appName} is frozen or rolled back. Pass --maintenance to stay frozen, or --unfreeze.`,
           2,
@@ -368,7 +382,7 @@ export async function runDeployCli(
         2,
       );
     }
-    await deployAppChecked(steps, target, flags.has("--maintenance"), before);
+    await deployAppChecked(steps, target, maintenance, before);
     await steps.deploySync(target);
     console.log(`Deployed ${target.env}. Set secrets and run the smoke checks before use.`);
   });

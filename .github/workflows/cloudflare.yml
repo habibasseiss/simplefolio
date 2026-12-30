@@ -66,12 +66,14 @@ jobs:
           done
       - name: An unprovisioned or mismatched environment is refused
         run: |
-          status=0
-          out=$(npm run deploy:staging -- --database-id 11111111-2222-4333-8444-555555555555 2>&1) || status=$?
-          echo "$out"
-          if [ "$status" -ne 2 ] || ! grep -qF "app: the configured database_id is not the expected one." <<<"$out"; then
-            echo "::error::Expected a refusal of the mismatched database (exit 2), got exit $status." && exit 1
-          fi
+          for env in staging production; do
+            status=0
+            out=$(npm run "deploy:$env" -- --database-id 11111111-2222-4333-8444-555555555555 2>&1) || status=$?
+            echo "$out"
+            if [ "$status" -ne 2 ] || ! grep -qF "app: the configured database_id is not the expected one." <<<"$out"; then
+              echo "::error::Expected a refusal of the mismatched $env database (exit 2), got exit $status." && exit 1
+            fi
+          done
 
   # Emergency freeze: no checks, build, migration or R2 access to wait for.
   freeze:

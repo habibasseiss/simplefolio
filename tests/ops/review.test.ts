@@ -269,6 +269,8 @@ describe("a freeze during a deploy", () => {
       afterUpload?: () => Promise<unknown>;
       unreadable?: boolean;
       freezeFails?: boolean;
+      /** Makes the upload serve this state instead of the requested one. */
+      servesFrozen?: boolean;
     } = {};
     let uploaded = false;
     const step = (name: string) => async () => void calls.push(name);
@@ -283,7 +285,7 @@ describe("a freeze during a deploy", () => {
       deployApp: async (_target, maintenance) => {
         calls.push("app");
         await hooks.beforeUpload?.();
-        change(maintenance);
+        change(hooks.servesFrozen ?? maintenance ?? false);
         uploaded = true;
         await hooks.afterUpload?.();
       },
@@ -316,6 +318,28 @@ describe("a freeze during a deploy", () => {
     expect(w.calls).not.toContain("sync");
     expect(said()).toMatch(/gh run cancel/);
     expect(said()).toMatch(/check the freeze again/i);
+  });
+
+  it("lifts a freeze with --unfreeze and only then deploys the scheduler", async () => {
+    const w = world();
+    await w.operatorFreeze();
+    expect(await w.run([...confirm, "--unfreeze"])).toBe(0);
+    expect(w.app.frozen).toBe(false);
+    expect(w.calls).toContain("sync");
+  });
+
+  it.each([
+    ["--unfreeze leaves the app frozen", ["--unfreeze"], true],
+    ["a normal deploy ends up frozen", [], true],
+    ["--maintenance leaves the app writable", ["--maintenance"], false],
+  ])("fails, restores maintenance and skips sync when %s", async (_name, mode, servesFrozen) => {
+    const w = world();
+    w.hooks.servesFrozen = servesFrozen;
+    expect(await w.run([...confirm, ...mode])).toBe(1);
+    expect(w.app.frozen).toBe(true);
+    expect(w.calls).toContain("freeze");
+    expect(w.calls).not.toContain("sync");
+    expect(said()).not.toMatch(/Deployed staging/);
   });
 
   it("does not let --unfreeze lift a freeze made during the build", async () => {

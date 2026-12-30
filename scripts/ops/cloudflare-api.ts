@@ -23,7 +23,7 @@ export interface LiveState {
 }
 
 /** The same spellings as `isMaintenanceMode` in `src/lib/env.ts`. */
-const isOn = (value: string | undefined) =>
+export const isOn = (value: string | undefined) =>
   ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
 
 const NO_SUCH_WORKER = 10007;

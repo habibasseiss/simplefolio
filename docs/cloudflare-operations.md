@@ -1,9 +1,15 @@
 # Cloudflare operations: deployment, backup and recovery
 
-Status: **nothing described here has been run against Cloudflare.** No
-resource, credential, secret, Access policy, deployment or schedule exists
-because of this repository. Every remote command is an operator step. The local
-drills in `tests/ops/` use synthetic data only.
+Status (production, 2026-12-30): D1 is provisioned and still blank. R2 is
+provisioned, and the publisher `simplefolio-tesouro-ingest-production` is
+deployed with its schedule disabled (version
+`16cb85d3-1cb5-4cf8-a903-c8d39063e32e`). `active.json` was read back from the
+remote bucket: release `20261230T225621Z-9569a53e`, 180276 rows, latest date
+2026-12-29. **Neither the app nor the sync Worker is deployed**, no
+`CRON_SECRET` is set, and no schedule is enabled. The production hostname still
+reaches the NAS. Staging is not provisioned, and the owner chose to go directly
+to production (section 11, "Private direct path"). Every remote command is an
+operator step. The local drills in `tests/ops/` use synthetic data only.
 
 Related: `workers/sync/README.md` (Access, secrets, alerts),
 `workers/tesouro/README.md` (ingestion and history overrides).
@@ -92,8 +98,9 @@ removes the second risk; a hostile dependency needs a separate user or machine.
 4. deploy the publisher, with no schedule;
 5. require a valid `active.json` in the environment's bucket;
 6. check the freeze again and refuse if anything was deployed since step 1;
-7. deploy the app, then check that this upload is the only new deployment. If
-   not, or if that cannot be read, restore maintenance and exit nonzero;
+7. deploy the app, then check that this upload is the only new deployment and
+   that it is frozen only if `--maintenance` was passed. If not, or if that
+   cannot be read, restore maintenance and exit nonzero;
 8. deploy the sync Worker, only after step 7 passed.
 
 `--apply` needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: the freeze
@@ -150,9 +157,21 @@ The CI mode `freeze-only` is a secondary route. It cannot be started until the
 workflow is on the default branch, and for production it waits for the protected
 environment's required reviewer.
 
-`--maintenance` is a full deploy that stays frozen. While the app is frozen or
-rolled back, a normal deploy refuses; `--unfreeze` is the only way to lift it.
-Neither form stops schedules or writers outside the app.
+`--maintenance` is a full deploy that stays frozen, and `--unfreeze` one that
+deploys `MAINTENANCE_MODE` `"false"`, whatever is configured; neither needs a
+new commit. Each checks the deployed state and, if it is not the requested one,
+restores maintenance and fails before the sync Worker is deployed. While the app
+is frozen or rolled back, a normal deploy refuses; among deploys, `--unfreeze`
+is the only way to lift it. Neither form stops schedules or writers outside the
+app.
+
+A normal deploy also refuses, before any step, while the configured
+`MAINTENANCE_MODE` is on. Production commits `"true"`, the safe default, so
+normal production deploys (also CI mode `normal`) stay refused until a later,
+reviewed release commits `"false"`. Do that only after cutover and the first
+sync are accepted: it changes the release, so never between the comparison
+approval and the unfreeze. Until then `--unfreeze` on a live app would also lift
+an emergency freeze made before the run started.
 
 **A deploy in progress can replace a freeze.** The freeze job is deliberately
 not in the deploy's concurrency group, so it never waits. Right after freezing,
@@ -626,9 +645,18 @@ to the reopened app, not only the restore command.
 
 ## 10. Gates still open before cutover
 
+A gate that names staging needs, on this direct path, a production equivalent
+(synthetic writes are not possible once the owner's data is in D1) or a waiver
+by the owner, recorded with its date in the release record. None is waived now.
+
 - [ ] Strict parity on the owner's data. Synthetic tied rows still differ in
-      listing order (Task 9); nothing is waived.
-- [ ] Owner-only `npm run test:integration` on a private migrated copy, never in CI.
+      listing order (Task 9); nothing is waived. A NAS snapshot with no
+      timestamp ties passed local migration verification and strict parity
+      (USD and BRL, 0 differences, baseline against `151dc16`); this does not
+      cover the final frozen export or a later release.
+- [ ] Owner-only `npm run test:integration` on a private migrated copy, never in
+      CI. On that snapshot the baseline and `151dc16` had the same five failing
+      and nine passing assertions; no expectation was changed.
 - [ ] Provisioned environments, scoped tokens and a protected production job.
 - [ ] Access policies, WAF rule, disabled alternate URLs, verified on staging.
 - [ ] Failure and missed-run alerts for sync and backups.
@@ -638,11 +666,16 @@ to the reopened app, not only the restore command.
       memory and R2 operations; then the publisher schedule.
 - [ ] Capacity record and the test at twice the observed history.
 - [ ] Provider egress gate (section 3.2) and two staging sync runs (section 3.1).
+      The probe has no D1 or R2 binding, so section 3.2 can run without a staging
+      app; its Worker only carries the staging name.
 - [ ] The deployed sync Worker's own binding, secret and cron, on Cloudflare.
 - [ ] First dividend sync after cutover: run the comparison of section 12 on a
       rehearsal export, and have the owner review every item. It is run again,
       and reviewed again, on the cutover export (section 11, step 4).
 - [ ] Every "pending" drill above.
+- [ ] Emergency freeze that works without an API token (WAF write block,
+      tested), or a scoped token ready.
+- [ ] A verified remote backup of production D1.
 
 Enabling a schedule is a deliberate change: add the cron to that environment
 **and** relax the empty-`crons` check in `scripts/ops/environment.ts`.
@@ -650,11 +683,12 @@ Enabling a schedule is a deliberate change: add the cron to that environment
 ## 11. Production cutover (first deployment)
 
 Never deploy the production app before step 8: a deploy applies migrations, and
-`migration:prepare` refuses a database that is not blank. None of this has been
-run remotely. Work from one clean checkout of the accepted release, and keep
+`migration:prepare` refuses a database that is not blank. Apart from the Tesouro
+publication (step 7), none of this has been run remotely. Work from one clean checkout of the accepted release, and keep
 `private/` (git-ignored, plaintext financial data) off shared storage.
 
-Before starting: section 10 is closed, production is provisioned (section 1)
+Before starting: every item of section 10 that precedes the cutover is closed
+or has a recorded owner waiver, production is provisioned (section 1)
 with its `database_id` committed, and its Access applications and WAF rule are
 ready. No production Worker named `simplefolio-production` exists yet. Open a
 private release record; it collects the old image digest, the last completed
@@ -784,7 +818,10 @@ new is serving, so that is restarting the old app and exactly one cron.
    - take the frozen cutover backup (section 4). It is the `--before` of any
      rollback.
 
-10. **Record the write boundary**, then lift the freeze. Write the UTC time and
+10. **Record the write boundary**, then lift the freeze, from the same commit
+    that was compared and approved. Do not edit `wrangler.jsonc`: `--unfreeze`
+    overrides `MAINTENANCE_MODE` to `"false"`, and a new commit would void the
+    approval. Write the UTC time and
     the backup manifest's name into the release record *before* running the
     command: from that moment D1 may hold writes that PostgreSQL does not, and
     rollback A no longer applies (use B).
@@ -797,10 +834,79 @@ new is serving, so that is restarting the old app and exactly one cron.
     npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze --prebuilt
     ```
 
+    It must exit 0. A failure restores maintenance, or says that the app is not
+    confirmed frozen: then block writes outside the Worker at once.
+
     Schedules stay disabled until their own gates pass. Unfreezing also enables
     manual syncs and dividend imports in the browser, which is why step 4 comes
     first. Delete `private/cutover` and the comparison directory once
     reconciled; keep the report's hash and the approval.
+
+### Private direct path (Wrangler OAuth, no API token)
+
+`npm run deploy:production -- --apply` does not run on `wrangler login` alone: it
+needs `CLOUDFLARE_API_TOKEN`. Do not extract the OAuth token to provide one. The
+commands below replace steps 5, 8 and 10. **They skip the script's guards**
+(committed checkout, env files, D1 UUID, freeze and concurrent-deploy checks,
+restored maintenance), so do each by hand, and make sure nobody else deploys
+this Worker during the cutover.
+
+The read-only checks use the Cloudflare tools of the Executor connector (or the
+dashboard). Before relying on them, confirm that they can read this account's
+Workers (deployments, versions and bindings), D1 and domains. If a check cannot
+be read, it has not passed.
+
+1. Work from a fresh clone of the approved commit, after `npm ci`, with no
+   `.env*` or `.dev.vars*` and no `CLOUDFLARE_API_TOKEN`. `git status
+   --porcelain` prints nothing. `export CLOUDFLARE_ACCOUNT_ID=<account id>`, and
+   `npx wrangler whoami` shows that account.
+2. Freeze, export, test-restore and get the comparison approval (steps 1 to 4).
+3. Check the target: `npm run deploy:production -- --database-id <uuid>` passes
+   (configuration only), and through Executor the name `simplefolio-production`
+   maps to that D1 UUID and no Worker `simplefolio-production` exists.
+4. Run `migration:prepare`, `import` and `verify` (steps 5 and 6) without a token.
+5. Publication (step 7) is done; read it again, and stop if it fails:
+   `npx wrangler r2 object get simplefolio-tesouro-production/active.json --remote --pipe`
+6. Build and deploy frozen:
+
+   ```bash
+   npm run cf:build && npm run cf:build:verify
+   npx opennextjs-cloudflare deploy --env production --var MAINTENANCE_MODE:true
+   ```
+
+7. Verify through Executor, and stop if anything differs: exactly one
+   deployment, serving the latest version; `MAINTENANCE_MODE` is `"true"`; D1,
+   R2 and the self-reference are production's; no custom domain or route, and
+   `workers.dev` and preview URLs are off.
+8. Only then deploy the scheduler, confirm it has no cron, and set both secrets
+   (section 2):
+
+   ```bash
+   OPEN_NEXT_DEPLOY=true npx wrangler deploy --config workers/sync/wrangler.jsonc --env production
+   ```
+
+   Setting a secret makes a new app deployment. Verify again that it is still
+   frozen, and record its deployment and version IDs.
+9. Attach the hostname in Cloudflare, not in `wrangler.jsonc` (a committed route
+   would change the approved release), only once Access and the WAF rule are
+   active. It moves traffic off the NAS. Then run the rest of step 9.
+10. From the same clone and commit, confirm through Executor that the deployment
+    is still the recorded one and no domain or binding changed unexpectedly.
+    Record the write boundary (step 10), then:
+
+    ```bash
+    npm run cf:build && npm run cf:build:verify
+    date -u +%Y-%m-%dT%H:%M:%SZ
+    npx opennextjs-cloudflare deploy --env production --var MAINTENANCE_MODE:false
+    ```
+
+    Success means Executor shows one new deployment, serving the latest version,
+    with `MAINTENANCE_MODE` `"false"` and the same bindings. If not, block writes
+    outside the Worker and do not continue.
+
+`--freeze` and `--rollback` need a token too. Before unfreezing, have a scoped
+token ready for them, or prepare and test the independent WAF write block
+(section 2).
 
 ## 12. First-sync comparison
 
