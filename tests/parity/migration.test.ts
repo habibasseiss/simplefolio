@@ -63,12 +63,15 @@ const pgs: PGlite[] = [];
 const targets: LocalD1Handle[] = [];
 
 afterAll(async () => {
-  for (const pg of pgs) await pg.close();
+  await base.close();
   rmSync(scratch, { recursive: true, force: true });
 });
 
+// Closed per test: every open PGlite holds its own WebAssembly heap, and a
+// whole file's worth gets the Vitest worker OOM-killed.
 afterEach(async () => {
   while (targets.length > 0) await targets.pop()!.dispose();
+  while (pgs.length > 0) await pgs.pop()!.close();
 });
 
 async function legacy({ seed = true } = {}): Promise<PGlite> {
@@ -87,7 +90,6 @@ async function target(options?: { migrate?: boolean }): Promise<LocalD1Handle> {
 let base: PGlite;
 beforeAll(async () => {
   base = await createLegacyPg();
-  pgs.push(base);
   await seedLegacyPg(base);
   await insertRow(base, "Account", {
     id: "acc-quotes",

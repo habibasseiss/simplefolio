@@ -41,6 +41,17 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
+          name: "ops",
+          environment: "node",
+          globals: true,
+          include: ["tests/ops/**/*.test.ts"],
+          testTimeout: 90_000,
+          hookTimeout: 90_000,
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
           name: "smoke",
           environment: "node",
           globals: true,

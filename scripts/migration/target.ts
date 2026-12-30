@@ -70,7 +70,7 @@ function wrangler(): typeof import("wrangler") {
   return createRequire(import.meta.url)("wrangler");
 }
 
-function readConfig(configPath: string) {
+export function readConfig(configPath: string) {
   return wrangler().experimental_readRawConfig({ config: configPath })
     .rawConfig;
 }

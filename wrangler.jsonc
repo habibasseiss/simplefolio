@@ -42,5 +42,62 @@
     "NRA_TAX": "0.30",
     "MAINTENANCE_MODE": "false",
     "CRON_INTERNAL_ONLY": "true"
+  },
+  // Named environments. Bindings and vars are not inherited, so each repeats them.
+  // `database_id` is deliberately absent: add the real UUID after provisioning.
+  // `npm run deploy:<env>` refuses to run without it (docs/cloudflare-operations.md).
+  "env": {
+    "staging": {
+      "name": "simplefolio-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": [] },
+      "services": [
+        { "binding": "WORKER_SELF_REFERENCE", "service": "simplefolio-staging" }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "simplefolio-staging",
+          "migrations_dir": "migrations",
+          "migrations_pattern": "migrations/*.sql"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-staging" }
+      ],
+      "vars": {
+        "CURRENCIES": "USD,BRL",
+        "NRA_TAX": "0.30",
+        "MAINTENANCE_MODE": "false",
+        "CRON_INTERNAL_ONLY": "true"
+      }
+    },
+    "production": {
+      "name": "simplefolio-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": [] },
+      "services": [
+        { "binding": "WORKER_SELF_REFERENCE", "service": "simplefolio-production" }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "simplefolio-production",
+          "migrations_dir": "migrations",
+          "migrations_pattern": "migrations/*.sql"
+        }
+      ],
+      "r2_buckets": [
+        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-production" }
+      ],
+      "vars": {
+        "CURRENCIES": "USD,BRL",
+        "NRA_TAX": "0.30",
+        "MAINTENANCE_MODE": "false",
+        "CRON_INTERNAL_ONLY": "true"
+      }
+    }
   }
 }

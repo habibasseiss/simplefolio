@@ -37,5 +37,53 @@
   // "crons": ["15 12,14,16,18,20,22 * * MON-FRI"]
   "triggers": {
     "crons": []
+  },
+  "env": {
+    "staging": {
+      "name": "simplefolio-tesouro-ingest-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": [] },
+      "r2_buckets": [
+        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-staging" }
+      ],
+      "vars": {
+        "TESOURO_SOURCE_URL": "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv",
+        "TESOURO_USER_AGENT": "TesouroDiretoAPI/1.0",
+        "TESOURO_DOWNLOAD_TIMEOUT_MS": "30000",
+        "TESOURO_DOWNLOAD_RETRIES": "3",
+        "TESOURO_ROLLBACK_WINDOW_HOURS": "168",
+        "TESOURO_PUBLICATION_CUTOFF_HOUR_BRT": "12",
+        "TESOURO_MAX_BUFFERED_ROWS": "10000",
+        "TESOURO_SPILL_BUCKETS": "8",
+        "TESOURO_MIN_COVERAGE_RATIO": "0.9",
+        "TESOURO_MIN_CURRENT_COVERAGE_RATIO": "0.9",
+        "TESOURO_NEAR_MATURITY_DAYS": "7",
+        "TESOURO_ORPHAN_GRACE_PERIOD_HOURS": "6"
+      }
+    },
+    "production": {
+      "name": "simplefolio-tesouro-ingest-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "triggers": { "crons": [] },
+      "r2_buckets": [
+        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-production" }
+      ],
+      "vars": {
+        "TESOURO_SOURCE_URL": "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv",
+        "TESOURO_USER_AGENT": "TesouroDiretoAPI/1.0",
+        "TESOURO_DOWNLOAD_TIMEOUT_MS": "30000",
+        "TESOURO_DOWNLOAD_RETRIES": "3",
+        "TESOURO_ROLLBACK_WINDOW_HOURS": "168",
+        "TESOURO_PUBLICATION_CUTOFF_HOUR_BRT": "12",
+        "TESOURO_MAX_BUFFERED_ROWS": "10000",
+        "TESOURO_SPILL_BUCKETS": "8",
+        "TESOURO_MIN_COVERAGE_RATIO": "0.9",
+        "TESOURO_MIN_CURRENT_COVERAGE_RATIO": "0.9",
+        "TESOURO_NEAR_MATURITY_DAYS": "7",
+        "TESOURO_ORPHAN_GRACE_PERIOD_HOURS": "6"
+      }
+    }
   }
 }

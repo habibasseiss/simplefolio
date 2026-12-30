@@ -29,7 +29,13 @@
     "preview": "opennextjs-cloudflare preview",
     "cf:typegen": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types --env-interface CloudflareEnv --include-main-module=false --strict-vars=false cloudflare-env.d.ts",
     "smoke:providers": "jiti tests/smoke/providers.ts",
-    "smoke:access": "jiti tests/smoke/access.ts"
+    "smoke:access": "jiti tests/smoke/access.ts",
+    "deploy:staging": "jiti scripts/deploy.ts --env staging",
+    "deploy:production": "jiti scripts/deploy.ts --env production",
+    "backup:d1": "jiti scripts/backup-d1.ts",
+    "restore:d1": "jiti scripts/restore-d1.ts",
+    "rollback:delta": "jiti scripts/rollback-delta.ts",
+    "rollback:tesouro": "jiti scripts/rollback-tesouro.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.21.2",

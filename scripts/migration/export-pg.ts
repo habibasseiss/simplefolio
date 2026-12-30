@@ -34,7 +34,7 @@ export interface QueryClient {
   query(sql: string): Promise<{ rows: unknown[] }>;
 }
 
-const PG_TYPES: Record<ColumnKind, string> = {
+export const PG_TYPES: Record<ColumnKind, string> = {
   text: "text",
   float: "double precision",
   timestamp: "timestamp without time zone",
@@ -194,16 +194,21 @@ async function readTables(client: QueryClient): Promise<Dataset> {
   return tables;
 }
 
+/** Reads the six tables inside the caller's open transaction. */
+export async function readInTransaction(client: QueryClient): Promise<Dataset> {
+  await client.query("SET LOCAL TimeZone = 'UTC'");
+  await client.query("SET LOCAL DateStyle = 'ISO, MDY'");
+  await client.query("SET LOCAL extra_float_digits = 1");
+  await assertSourceSchema(client);
+  return readTables(client);
+}
+
 export async function exportSnapshot(
   client: QueryClient,
 ): Promise<ExportBundle> {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
-    await client.query("SET LOCAL TimeZone = 'UTC'");
-    await client.query("SET LOCAL DateStyle = 'ISO, MDY'");
-    await client.query("SET LOCAL extra_float_digits = 1");
-    await assertSourceSchema(client);
-    const tables = await readTables(client);
+    const tables = await readInTransaction(client);
     await client.query("COMMIT");
 
     const manifest: Manifest = {

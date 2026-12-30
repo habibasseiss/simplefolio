@@ -129,6 +129,23 @@ export async function withSanitizedEnv<T>(
   }
 }
 
+/** Runs one Wrangler command inside an isolated project. */
+export async function runWrangler(
+  project: IsolatedProject,
+  args: readonly string[],
+  remote: boolean,
+): Promise<{ stdout: string; stderr: string }> {
+  return await promisify(execFile)(
+    process.execPath,
+    [WRANGLER_BIN, ...args, "--config", project.configPath],
+    {
+      cwd: project.dir,
+      env: sanitizedEnv(project.dir, remote),
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+}
+
 /** `wrangler d1 migrations apply DB`, run inside a throwaway project. */
 export async function applyMigrations(
   destination:
@@ -140,10 +157,9 @@ export async function applyMigrations(
     d1Binding({ ...destination, remote }),
   );
   try {
-    return await promisify(execFile)(
-      process.execPath,
+    return await runWrangler(
+      project,
       [
-        WRANGLER_BIN,
         "d1",
         "migrations",
         "apply",
@@ -151,10 +167,8 @@ export async function applyMigrations(
         ...(remote
           ? ["--remote"]
           : ["--local", "--persist-to", resolve(destination.persistTo)]),
-        "--config",
-        project.configPath,
       ],
-      { cwd: project.dir, env: sanitizedEnv(project.dir, remote) },
+      remote,
     );
   } finally {
     project.dispose();
