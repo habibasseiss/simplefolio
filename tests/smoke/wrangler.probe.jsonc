@@ -12,5 +12,15 @@
   // Next.js/Turbopack replaces __dirname statically; standalone Wrangler ESM bundles need this define.
   "define": {
     "__dirname": "\"/\""
+  },
+  // The private probe of the staging egress gate (docs/cloudflare-operations.md).
+  "env": {
+    "staging": {
+      "name": "simplefolio-provider-probe-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      // Not inherited by environments.
+      "define": { "__dirname": "\"/\"" }
+    }
   }
 }

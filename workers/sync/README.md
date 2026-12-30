@@ -35,11 +35,16 @@ Private scheduled Cloudflare Worker that triggers Simplefolio's daily sync (`POS
 
 ## 2. Pre-Cutover Gate — Cloudflare Zero Trust Access & Ingress Policies
 
+`<env>` is `staging` or `production`. Each has its own hostname, Workers,
+`CRON_SECRET`, agent service token and owner session; never reuse one across
+them. Its Workers are `simplefolio-<env>`, `simplefolio-sync-<env>` and
+`simplefolio-tesouro-ingest-<env>`.
+
 Provision these policies on the staging hostname first (**with synthetic data only — prove Access is enforced before attaching any personal data**), then replicate with separate resources/credentials for production.
 
 ### 2.1 Custom Hostname & Disabled Alternate URLs
 1. Confirm `workers_dev: false` and `preview_urls: false` remain set in `wrangler.jsonc`, `workers/sync/wrangler.jsonc`, and `workers/tesouro/wrangler.jsonc`.
-2. Verify in the Cloudflare Dashboard that neither `<worker>.<subdomain>.workers.dev` nor version preview URLs resolve for any of the three Workers.
+2. Verify in the Cloudflare Dashboard that neither `<worker>.<subdomain>.workers.dev` nor version preview URLs are enabled for any of the three Workers of the environment.
 3. Attach the custom domain (e.g., `staging-portfolio.<domain>` first, later `portfolio.<domain>`) **only after** the Access applications and WAF rule below are active.
 
 ### 2.2 Access Application 1 — Owner-Only App (`<host>/*`)
@@ -85,8 +90,8 @@ Use **distinct secrets per environment** (staging vs production). Never commit s
    openssl rand -hex 32
 
    # Provision identical value in both Workers for the target environment:
-   npx wrangler secret put CRON_SECRET --config wrangler.jsonc
-   npx wrangler secret put CRON_SECRET --config workers/sync/wrangler.jsonc
+   npx wrangler secret put CRON_SECRET --env <env>
+   npx wrangler secret put CRON_SECRET --config workers/sync/wrangler.jsonc --env <env>
    ```
 2. **Non-secret app `vars` in `wrangler.jsonc`** (already configured with existing semantics):
    - `CURRENCIES`: `"USD,BRL"` (first entry is default display currency)
@@ -103,7 +108,9 @@ Use **distinct secrets per environment** (staging vs production). Never commit s
 
 Used during the Task 11 migration window to freeze mutations while keeping authenticated reads online:
 
-1. **Enable**: set `"MAINTENANCE_MODE": "true"` (and deploy the app Worker).
+1. **Enable**: `npm run deploy:<env> -- --apply --confirm simplefolio-<env> --freeze`
+   from a local checkout (`docs/cloudflare-operations.md`, section 2, which also
+   covers stopping and draining the sync).
    - `src/proxy.ts` immediately denies all mutating HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`), including Server Action `POST`s and `POST /api/cron/sync`, with HTTP `503`, `Retry-After: 300`, and `X-Maintenance-Mode: active`.
    - Mutating Server Actions and `POST /api/cron/sync` also check `MAINTENANCE_MODE` directly as defense-in-depth.
    - Authenticated `GET`/`HEAD` requests (dashboard, accounts, reports, `/api/agent/*`, `/api/export/transactions`) remain available.
@@ -112,7 +119,7 @@ Used during the Task 11 migration window to freeze mutations while keeping authe
    SMOKE_ACCESS_URL="https://<host>" npm run smoke:access -- --expect-maintenance
    ```
    Confirm an attempted edit is rejected (`503`) and D1 row counts remain unchanged.
-3. **Disable post-cutover**: restore `"MAINTENANCE_MODE": "false"` and deploy.
+3. **Disable post-cutover**: deploy with `--unfreeze`.
 
 ---
 
@@ -148,21 +155,32 @@ Complete every gate on synthetic staging **before** attaching owner data or enab
 - [ ] **Task 6 dividend follow-ups** landed and verified before enabling automated scheduling.
 - [ ] **Clean build guard passed** from a clean checkout without `.env*` / `.dev.vars*` files: run `npm run cf:build` and `npm run cf:build:verify`, confirming zero copied `.env*` files and empty `{}` exports in `.open-next/cloudflare/next-env.mjs` (never deploy a workspace `.open-next` built alongside local secrets).
 - [ ] **Isolated synthetic staging deployed** with `workers_dev: false`, `preview_urls: false`, Access policies, WAF `/api/cron/*` block rule, edge cache bypass rule, and staging `CRON_SECRET` in both Workers.
-- [ ] **Access smoke suite passed against staging** (requires positive Access redirect or Access 403 evidence—never 404/405/503—and reports an explicit skip if `--alternate-url` is omitted):
+- [ ] **Access smoke suite passed against the environment** (requires positive Access redirect or Access 403 evidence—never 404/405/503—and reports an explicit skip if `--alternate-url` is omitted).
+
+  A Worker that does not exist also looks disabled, so first confirm that all three exist under these names, and note each version ID:
   ```bash
-  SMOKE_ACCESS_URL="https://<staging-host>" \
-  CF_ACCESS_CLIENT_ID="<staging-agent-id>" \
-  CF_ACCESS_CLIENT_SECRET="<staging-agent-secret>" \
-  OWNER_ACCESS_COOKIE="CF_Authorization=<staging-owner-jwt>" \
-  CRON_SECRET="<staging-cron-secret>" \
-  npm run smoke:access -- --alternate-url "https://simplefolio.<subdomain>.workers.dev"
+  npx wrangler versions list --env <env>
+  npx wrangler versions list --config workers/sync/wrangler.jsonc --env <env>
+  npx wrangler versions list --config workers/tesouro/wrangler.jsonc --env <env>
+  ```
+  Then run it with that environment's credentials, listing every `workers.dev` URL. Add one `--alternate-url "https://<first 8 characters of the version ID>-<worker>.<subdomain>.workers.dev"` per deployed version preview URL:
+  ```bash
+  SMOKE_ACCESS_URL="https://<env-host>" \
+  CF_ACCESS_CLIENT_ID="<env-agent-id>" \
+  CF_ACCESS_CLIENT_SECRET="<env-agent-secret>" \
+  OWNER_ACCESS_COOKIE="CF_Authorization=<env-owner-jwt>" \
+  CRON_SECRET="<env-cron-secret>" \
+  npm run smoke:access -- \
+    --alternate-url "https://simplefolio-<env>.<subdomain>.workers.dev" \
+    --alternate-url "https://simplefolio-sync-<env>.<subdomain>.workers.dev" \
+    --alternate-url "https://simplefolio-tesouro-ingest-<env>.<subdomain>.workers.dev"
   ```
   Verify: no anonymous portfolio payload, no agent access to UI/Server Actions/export/cron, public cron denied even with valid Bearer + spoofed headers, owner allowed on UI/export/`/api/agent/*`, no shared caching headers, alternate URLs disabled.
 - [ ] **Maintenance mode verified on staging**: enable `MAINTENANCE_MODE="true"`, confirm rejected edit (`503`) + unchanged D1 row counts + working authenticated reads, then restore `"false"`.
-- [ ] **Full staging sync exercised twice back-to-back** via private `simplefolio-sync` trigger:
+- [ ] **Full staging sync exercised twice back-to-back** with the private trigger (`docs/cloudflare-operations.md`, section 3.1):
   - Verify internal service-binding call succeeds (`status: "ok"` or expected `"warning"`).
   - Verify idempotency on second run (no duplicate dividends/DRIP buys).
   - Verify fresh UI/API views immediately reflect scheduled writes (`revalidatePath("/", "layout")`) and manual `Sync All` / `Clear Cache` revalidation works.
   - Inspect Cloudflare Workers telemetry for **D1 query counts**, **CPU time**, **wall-clock duration**, and **subrequest budgets** against plan limits.
 - [ ] **Alerting verified**: confirm partial-failure alert and missed-run dead-man's-switch alert both deliver notifications.
-- [ ] **Enable post-cutover schedules** only after cutover completes: set `"crons": ["0 0 * * *"]` in `workers/sync/wrangler.jsonc` (and Tesouro schedule per `workers/tesouro/README.md`).
+- [ ] **Enable post-cutover schedules** only after cutover completes: set `"crons": ["0 0 * * *"]` under `env.production` in `workers/sync/wrangler.jsonc` (and Tesouro schedule per `workers/tesouro/README.md`).

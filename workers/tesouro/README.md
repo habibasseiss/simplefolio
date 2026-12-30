@@ -69,20 +69,20 @@ The override lives privately at `overrides/history-correction.json` in `TESOURO_
    }
    ```
 
-3. **Upload the override to the private R2 bucket**:
+3. **Upload the override to the private R2 bucket** of the affected environment (`<env>` is `staging` or `production`):
    ```bash
-   npx wrangler r2 object put simplefolio-tesouro/overrides/history-correction.json \
+   npx wrangler r2 object put simplefolio-tesouro-<env>/overrides/history-correction.json \
      --file /tmp/tesouro-override.json \
      --content-type application/json \
      --remote
    rm -f /tmp/tesouro-override.json
    ```
 
-4. **Run the next scheduled ingestion (or private manual trigger)**:
+4. **Run the next scheduled ingestion**, or the manual trigger of `docs/cloudflare-operations.md` section 2 (`wrangler.publish.jsonc --env <env>`):
    - On the next scheduled invocation, `refreshTesouro` validates the override, bypasses `skipped_fresh` if targeting the active version for a same-day correction, checks all four scope fields both before finalization and again inside the conditional promotion loop, publishes the new version (retaining the prior version for rollback), logs `overrideApplied` in `[tesouro-ingest]`, and **automatically deletes** `overrides/history-correction.json`.
    - Even if deletion fails, the new `active.json` `versionId` no longer matches `expectedActiveVersionId`, so the override cannot apply again and is cleaned up on the next run.
 
 5. **To abort an unused override early**:
    ```bash
-   npx wrangler r2 object delete simplefolio-tesouro/overrides/history-correction.json --remote
+   npx wrangler r2 object delete simplefolio-tesouro-<env>/overrides/history-correction.json --remote
    ```

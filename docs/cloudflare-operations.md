@@ -44,6 +44,15 @@ may auto-provision resources. Never run it.
 
 ## 2. Deploy
 
+The first production deployment follows section 11 instead: it applies
+migrations, and the data transfer needs a blank database.
+
+**Staging and, for now, production use local deploys and local `--freeze`.**
+GitHub offers manual runs only for workflows on the default branch, and
+`.github/workflows/cloudflare.yml` is not on `main` yet. Until it is merged
+there, its deploy and freeze jobs cannot be started (the `checks` job still runs
+on pushes to the branches it lists).
+
 Deploy only from a clean, committed checkout without `.env*` or `.dev.vars*`.
 Never deploy an existing `.open-next`.
 
@@ -104,11 +113,23 @@ the deploy again. This procedure has not been run against Cloudflare.
 
 ### Maintenance (write freeze)
 
+**Emergency route: freeze from a local checkout.** It changes only
+`MAINTENANCE_MODE` on the deployed app: no build, migration, R2, clean checkout,
+review or queue. Keep a checkout with `npm ci` done, the account ID and a token
+for each environment ready before you need them.
+
 ```bash
-# Emergency: changes only MAINTENANCE_MODE on the deployed app. No build,
-# migration, R2 or clean checkout. In CI: mode "freeze-only".
+export CLOUDFLARE_ACCOUNT_ID=<account id>
+read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
 npm run deploy:<env> -- --apply --confirm simplefolio-<env> --freeze
 ```
+
+Then check that an authenticated write is refused, and stop and drain the sync
+(below): a freeze does not stop a run that has started.
+
+The CI mode `freeze-only` is a secondary route. It cannot be started until the
+workflow is on the default branch, and for production it waits for the protected
+environment's required reviewer.
 
 `--maintenance` is a full deploy that stays frozen. While the app is frozen or
 rolled back, a normal deploy refuses; `--unfreeze` is the only way to lift it.
@@ -136,8 +157,12 @@ A freeze blocks new requests only. `/api/cron/sync` checks maintenance on entry,
 so a sync already running keeps writing. Before a backup that must be final, and
 before a rollback:
 
-1. Disable the sync Worker's cron trigger. Cloudflare says a cron change can
-   take up to 15 minutes to propagate; wait that long.
+1. Disable the sync Worker's cron trigger (dashboard: Workers,
+   `simplefolio-sync-<env>`, Settings, Triggers), and remove it from the config
+   so a deploy cannot restore it. Cloudflare says a cron change can take up to
+   15 minutes to propagate; wait that long. With no cron configured yet, there
+   is nothing to disable. Also stop any manual trigger session (section 3.1) and
+   any `Sync All` in the browser.
 2. Drain: confirm in the Workers logs of both Workers that no scheduled or
    manual sync is still running. A scheduled invocation may run for 15 minutes,
    so one started just before propagation ended needs that long again. Without
@@ -155,9 +180,13 @@ http.host eq "<app hostname>" and http.request.method in {"POST" "PUT" "PATCH" "
 ```
 
 It survives deploys and rollbacks. It does not see the sync Worker's service
-binding, so also stop and drain the sync (above). Verify both on staging: an authenticated write must be refused.
+binding, so also stop and drain the sync (above). Verify both on staging: an
+authenticated write must be refused.
 
-Set `CRON_SECRET` afterwards, identically on both Workers:
+### Secrets
+
+After the first deployment of an environment, set its `CRON_SECRET`, identical
+on both of its Workers and different from the other environment's:
 
 ```bash
 npx wrangler secret put CRON_SECRET --env <env>
@@ -208,7 +237,9 @@ With synthetic data only:
 - [ ] Access matrix: `npm run smoke:access` (`workers/sync/README.md`, section 6).
 - [ ] Create, edit and delete an account and a trade; import a CSV; search;
       charts; every `/api/agent/*` endpoint; export; tax report; manual sync.
-- [ ] Run the scheduled sync twice; the second run creates nothing.
+- [ ] Provider egress gate passed (section 3.2). Run it first: a provider that
+      refuses Cloudflare is a stop condition.
+- [ ] Run the scheduled sync twice; the second run creates nothing (section 3.1).
 - [ ] A page load writes zero rows: compare D1 `rows_written` in the dashboard
       or `npx wrangler d1 insights simplefolio-staging` before and after.
 - [ ] No request goes to a Docker hostname or a NAS URL (check Workers logs).
@@ -229,6 +260,148 @@ Fill from live telemetry against the plan limits current on that day.
 Chosen plan: ______. Run `EXPLAIN QUERY PLAN` on anything that scans, and fix
 it with an index before considering a cache. Then repeat on a synthetic dataset
 with twice the owner's observed accounts, transactions and price rows.
+
+### Local evidence and Cloudflare evidence
+
+The two are not interchangeable.
+
+- **Local evidence**: `wrangler dev` with synthetic fakes, or a provider call
+  that leaves from your own machine. It shows that the code and configs work.
+  It says nothing about Cloudflare's network, limits or bindings.
+- **Cloudflare evidence**: a `wrangler tail` line or Workers log from the
+  deployed Worker that served the request. Record the time and Worker name.
+
+A passing result without the matching tail line is not Cloudflare evidence. The
+`remote` label in Wrangler's binding table is not either: 4.177.0 prints it even
+with `--local`, when nothing remote is connected.
+
+Both procedures below use `wrangler dev` with a remote service binding
+(`workers/sync/wrangler.trigger.jsonc`,
+`tests/smoke/wrangler.probe-trigger.jsonc`). Only `env.staging` exists in them,
+they have no route or cron, and they are never deployed. The handler runs on
+your machine, on `127.0.0.1`; Wrangler creates a temporary proxy preview on the
+account for the length of the session to reach the staging Worker. Neither
+procedure has been run against Cloudflare.
+
+Local rehearsal, with synthetic fake Workers and no Cloudflare access:
+
+```bash
+npx vitest run --config vitest.workerd.config.ts staging-triggers
+```
+
+Expected: 3 tests pass. The real sync handler runs twice and the real ingress
+check accepts both; a wrong secret fails with 401; the probe request and its
+token are forwarded.
+
+### 3.1 Run the staging sync twice
+
+Needs a deployed staging app with `CRON_SECRET` set, `MAINTENANCE_MODE`
+`false`, synthetic data including a holding that pays dividends, and a Wrangler
+login or token for the account. Record the row counts first:
+
+```bash
+npx wrangler d1 execute simplefolio-staging --env staging --remote --command "SELECT (SELECT COUNT(*) FROM transactions) AS transactions, (SELECT COUNT(*) FROM dividend_import_events) AS claims"
+```
+
+Terminal 1. The secret goes into an owner-only file outside the checkout, not
+into the command line. Keep
+`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV` unset: set to `false`, as in CI, it
+makes Wrangler ignore `--env-file`.
+
+```bash
+dir=$(mktemp -d)
+read -rs CRON_SECRET   # paste the staging value
+(umask 077; printf 'CRON_SECRET=%s\n' "$CRON_SECRET" > "$dir/cron.env"); unset CRON_SECRET
+env -u CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV npx wrangler dev --config workers/sync/wrangler.trigger.jsonc --env staging --test-scheduled --env-file "$dir/cron.env" --ip 127.0.0.1 --port 8787
+```
+
+Do not add `--local`: the binding would look for a Worker on your machine.
+Before going on, the output must show `env.APP (simplefolio-staging)` in mode
+`remote`, `env.CRON_SECRET ("(hidden)")`, and no error from the remote session.
+
+Terminal 2, the deployed staging app:
+
+```bash
+npx wrangler tail --env staging
+```
+
+Terminal 3. Wait for the first command to return before running the second:
+
+```bash
+curl -sS -w ' %{http_code}\n' http://127.0.0.1:8787/__scheduled
+# record the row counts again (command above)
+curl -sS -w ' %{http_code}\n' http://127.0.0.1:8787/__scheduled
+# and again
+```
+
+Expected evidence:
+
+| Where | First run | Second run |
+| --- | --- | --- |
+| curl | `Ran scheduled event 200` | the same |
+| Terminal 1, `[sync-worker]` | `sync.completed`, `status` `ok` or an explained `warning` | the same, `dividendsInserted` 0 |
+| Terminal 2 | one `POST https://cron.simplefolio.internal/api/cron/sync` | a second one |
+| Row counts | may grow | identical to after the first run |
+
+Then check in the UI and `/api/agent/*` that the new values show. Stop
+`wrangler dev` with Ctrl-C and `rm -rf "$dir"`.
+
+Stop and record if curl prints 500: `httpStatus` 401 is a secret mismatch, 503
+is maintenance, and 403 means the ingress check refused the proxied request, so
+this method does not work as written. Do not relax the check.
+
+This does **not** show that the deployed `simplefolio-sync-staging` Worker, its
+secret or a cron trigger work, and it does not exercise alerts or that Worker's
+CPU and time limits. Those stay open: staging keeps `crons` empty, so testing
+them needs a separate reviewed change.
+
+### 3.2 Provider egress gate
+
+Yahoo and PTAX must answer requests that leave from Cloudflare. The private
+probe (`tests/smoke/probe-worker.ts`) runs the app's own integration functions.
+
+```bash
+npx wrangler deploy --config tests/smoke/wrangler.probe.jsonc --env staging
+npx wrangler secret put PROBE_TOKEN --config tests/smoke/wrangler.probe.jsonc --env staging   # new random value: openssl rand -hex 32
+```
+
+Confirm in the dashboard that `simplefolio-provider-probe-staging` has no route,
+`workers.dev` or preview URL. Terminal 1:
+
+```bash
+npx wrangler dev --config tests/smoke/wrangler.probe-trigger.jsonc --env staging --ip 127.0.0.1 --port 8788
+```
+
+Terminal 2:
+
+```bash
+npx wrangler tail --config tests/smoke/wrangler.probe.jsonc --env staging
+```
+
+Terminal 3:
+
+```bash
+read -rs SMOKE_PROBE_TOKEN && export SMOKE_PROBE_TOKEN
+npm run smoke:providers -- --url http://127.0.0.1:8788/__probe/providers --invalid-url http://127.0.0.1:8788/invalid-probe --timeout-ms 60000
+unset SMOKE_PROBE_TOKEN
+```
+
+Expected: exit 0, `Provider smoke probe (workerd, ..., HTTP 200)`, a `PASS` line
+for each of the 7 probes, the invalid endpoint refused, **and** the
+`/__probe/providers` request in the tail of terminal 2. `workerd` alone proves
+nothing: a local run reports it too. Record each provider, duration and the
+probe's CPU time from the dashboard. Any failure from Cloudflare blocks cutover.
+
+Then stop both sessions and remove the probe:
+
+```bash
+npx wrangler delete --config tests/smoke/wrangler.probe.jsonc --env staging
+```
+
+The gate does not cover Tesouro. Publishing with
+`wrangler.publish.jsonc` (section 2) downloads the CSV from your machine, so it
+is local evidence only for that source; Cloudflare egress for Tesouro is first
+shown by a publisher run on Cloudflare.
 
 ## 4. Backups
 
@@ -409,7 +582,93 @@ to the reopened app, not only the restore command.
 - [ ] Full-size Tesouro source on staging: format, publication time, duration,
       memory and R2 operations; then the publisher schedule.
 - [ ] Capacity record and the test at twice the observed history.
+- [ ] Provider egress gate (section 3.2) and two staging sync runs (section 3.1).
+- [ ] The deployed sync Worker's own binding, secret and cron, on Cloudflare.
+- [ ] First dividend sync after cutover: compare the old and new imports on a
+      private migrated copy with the same provider data, and have the owner
+      approve every difference (pre-staging review; procedure not written).
 - [ ] Every "pending" drill above.
 
 Enabling a schedule is a deliberate change: add the cron to that environment
 **and** relax the empty-`crons` check in `scripts/ops/environment.ts`.
+
+## 11. Production cutover (first deployment)
+
+Never deploy the production app before step 6: a deploy applies migrations, and
+`migration:prepare` refuses a database that is not blank. None of this has been
+run remotely. Work from one clean checkout of the accepted release, and keep
+`private/` (git-ignored, plaintext financial data) off shared storage.
+
+Before starting: section 10 is closed, production is provisioned (section 1)
+with its `database_id` committed, and its Access applications and WAF rule are
+ready. No production Worker named `simplefolio-production` exists yet.
+
+1. **Freeze the old app.** Stop its scheduler and the app, and wait for a sync
+   in progress to finish; no other writer may remain. PostgreSQL stays up.
+
+   Run these in the old app's own directory, which holds its `.env`, not in the
+   release checkout (a deploy refuses env files).
+
+   ```bash
+   docker compose stop cron   # check the app log: no sync still running
+   docker compose stop app
+   mkdir -p -m 700 backups
+   (umask 077; docker compose exec -T db pg_dump -U postgres -Fc simplefolio > backups/cutover.dump)
+   ```
+
+   Keep this dump outside retention (rollback, section 8).
+
+2. **Export**, then resolve timestamp ties if it reports any
+   (`tie-order.json` in the export folder).
+
+   ```bash
+   read -rs MIGRATION_SOURCE_URL && export MIGRATION_SOURCE_URL
+   npm run migration:export -- --out private/cutover
+   unset MIGRATION_SOURCE_URL
+   ```
+
+3. **Prepare** the blank database.
+
+   ```bash
+   export CLOUDFLARE_ACCOUNT_ID=<account id>
+   read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+   npm run migration:prepare -- --target remote --env production --database-id <uuid> --confirm-inactive
+   ```
+
+4. **Import.**
+
+   ```bash
+   npm run migration:import -- --target remote --env production --database-id <uuid> --confirm-inactive --from private/cutover
+   ```
+
+5. **Verify.** It must list every table as verified and report
+   `foreign_key_check empty, quick_check ok`.
+
+   ```bash
+   npm run migration:verify -- --target remote --env production --database-id <uuid> --from private/cutover
+   ```
+
+   If step 3, 4 or 5 fails, stop. Do not retry into a partial database: create a
+   new one, commit its UUID and start again at step 3.
+
+6. **Publish Tesouro** to the production bucket (section 2, "First Tesouro
+   publication", with `--env production`), then make the **first deployment,
+   frozen**:
+
+   ```bash
+   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --maintenance
+   ```
+
+7. Set the production secrets (section 2), attach the hostname behind Access and
+   the WAF rule, and check, still frozen: the smoke suite with
+   `--expect-maintenance` (`workers/sync/README.md`), owner and agent reads, and
+   the shadow comparison (section 5). Take the frozen cutover backup (section 4)
+   before D1 accepts its first write.
+8. Only when every check passes, lift the freeze:
+
+   ```bash
+   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze
+   ```
+
+   Schedules stay disabled until their own gates pass. Delete `private/cutover`
+   once reconciled.
