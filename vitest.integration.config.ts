@@ -2,9 +2,9 @@ import { resolve } from "path";
 import { defineConfig } from "vitest/config";
 
 /**
- * Integration test config — no mocks, real PostgreSQL DB.
- * Requires the DB to be running (docker compose up db -d).
- * Run with: npm run test:integration
+ * Integration test config — no mocks, the owner's migrated private D1 copy.
+ * Run with: SIMPLEFOLIO_OWNER_D1_PERSIST=<dir> npm run test:integration
+ * Never part of synthetic CI: it asserts figures from the owner's own data.
  */
 export default defineConfig({
   test: {
@@ -14,7 +14,8 @@ export default defineConfig({
     alias: {
       "@": resolve(__dirname, "./src"),
     },
-    // No setupFiles — we don't want jest-dom or any mock setup
+    // Binds the repositories to the private D1 copy; no mocks, no jest-dom.
+    setupFiles: ["./tests/d1/owner-setup.ts"],
     testTimeout: 30000,
   },
 });

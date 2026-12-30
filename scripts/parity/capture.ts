@@ -35,6 +35,8 @@ import {
   type SnapshotTaxReport,
   type SnapshotTimestampTie,
 } from "./compare";
+import { MigrationError } from "../migration/shared";
+import type { OpenedD1 } from "../migration/target";
 
 export { PROVIDER_INPUTS_FILENAME, SNAPSHOT_FILENAME };
 
@@ -235,6 +237,8 @@ export interface CreateCliRuntimeOptions {
   currencies?: readonly string[];
   liveFxFetcher?: (currency: string) => Promise<number>;
   virtualModules?: Record<string, unknown>;
+  /** The D1 database the repositories read; required to query anything. */
+  d1Binding?: D1Database;
 }
 
 /**
@@ -281,6 +285,16 @@ export async function createCliParityRuntime(
       },
       "@/integrations/yahoo": yahooShim,
       [yahooPath]: yahooShim,
+      // Repositories resolve D1 through the Cloudflare context.
+      ...(options.d1Binding
+        ? {
+            "@opennextjs/cloudflare": {
+              getCloudflareContext: () => ({
+                env: { DB: options.d1Binding },
+              }),
+            },
+          }
+        : {}),
       ...(options.virtualModules ?? {}),
     },
   });
@@ -311,7 +325,6 @@ export async function createCliParityRuntime(
       agentMod,
       portfolioMod,
       taxServiceMod,
-      prismaMod,
     ] = (await Promise.all([
       jiti.import("@/data/accounts"),
       jiti.import("@/data/fx-rates"),
@@ -328,7 +341,6 @@ export async function createCliParityRuntime(
       jiti.import("@/services/agent"),
       jiti.import("@/services/portfolio"),
       jiti.import("@/services/tax-report"),
-      jiti.import("@/data/prisma"),
     ])) as [
       typeof import("@/data/accounts"),
       typeof import("@/data/fx-rates"),
@@ -345,7 +357,6 @@ export async function createCliParityRuntime(
       typeof import("@/services/agent"),
       typeof import("@/services/portfolio"),
       typeof import("@/services/tax-report"),
-      typeof import("@/data/prisma"),
     ];
 
     return {
@@ -368,17 +379,6 @@ export async function createCliParityRuntime(
       usesExchangeRates: portfolioMod.usesExchangeRates,
       getTaxReport: taxServiceMod.getTaxReport,
       liveFetchUsdRate,
-      dispose: async () => {
-        if (prismaMod?.prisma?.$disconnect) {
-          await prismaMod.prisma.$disconnect();
-          const globalWithPrisma = globalThis as unknown as {
-            prisma?: unknown;
-          };
-          if (globalWithPrisma.prisma === prismaMod.prisma) {
-            delete globalWithPrisma.prisma;
-          }
-        }
-      },
     };
   } finally {
     if (options.currencies && options.currencies.length > 0) {
@@ -1019,6 +1019,7 @@ interface ParsedCliArgs {
   taxYears?: number[];
   fxRates?: Record<string, number | null>;
   inputsFrom?: string;
+  persistTo?: string;
   recordLiveFx: boolean;
   verifyReads: number;
 }
@@ -1066,6 +1067,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let taxYears: number[] | undefined;
   let fxRates: Record<string, number | null> | undefined;
   let inputsFrom: string | undefined;
+  let persistTo: string | undefined;
   let recordLiveFx = false;
   let verifyReads = 1;
 
@@ -1162,6 +1164,9 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       case "--inputs-from":
         inputsFrom = next("--inputs-from");
         break;
+      case "--persist-to":
+        persistTo = next("--persist-to");
+        break;
       case "--record-live-fx":
         recordLiveFx = true;
         break;
@@ -1182,7 +1187,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   if (!outDir) {
     throw new SanitizedParityError(
-      "Usage: npm run parity:capture -- --out <private-dir> [--as-of <iso>] [--fx-rates <file|json>] [--inputs-from <file>] [--currencies USD,BRL] [--record-live-fx] [--verify-reads <n>]",
+      "Usage: npm run parity:capture -- --out <private-dir> [--as-of <iso>] [--fx-rates <file|json>] [--inputs-from <file>] --persist-to <d1-state-dir> [--currencies USD,BRL] [--record-live-fx] [--verify-reads <n>]",
     );
   }
 
@@ -1195,6 +1200,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     taxYears,
     fxRates,
     inputsFrom,
+    persistTo,
     recordLiveFx,
     verifyReads,
   };
@@ -1260,6 +1266,26 @@ function loadInputsFromFile(filePath: string): RecordedProviderInputsFile {
   return validated.data;
 }
 
+/** Opens an existing, migrated local D1 without creating or migrating it. */
+async function openCaptureD1(persistTo: string): Promise<OpenedD1> {
+  const { assertMigratedTarget } = await import("../migration/schema");
+  const { openD1, resolveTarget } = await import("../migration/target");
+  const d1 = await openD1(
+    await resolveTarget({
+      target: "local",
+      persistTo,
+      confirmInactive: false,
+    }),
+  );
+  try {
+    await assertMigratedTarget(d1.binding);
+  } catch (error) {
+    await d1.dispose();
+    throw error;
+  }
+  return d1;
+}
+
 export async function runCaptureCli(
   argv: readonly string[],
   cliOptions?: { runtime?: ParityRuntime },
@@ -1284,9 +1310,9 @@ export async function runCaptureCli(
     return 2;
   }
 
-  if (!cliOptions?.runtime && !process.env.DATABASE_URL) {
+  if (!cliOptions?.runtime && !args.persistTo) {
     console.error(
-      "DATABASE_URL is not set. Point DATABASE_URL to a disposable copy or verified private snapshot before capturing.",
+      "Pass --persist-to <dir> with the local D1 state to capture. To capture PostgreSQL, run the CLI from the cloudflare-migration-baseline-v1 tag.",
     );
     return 2;
   }
@@ -1297,11 +1323,16 @@ export async function runCaptureCli(
 
   const ownsRuntime = !cliOptions?.runtime;
   let runtime: ParityRuntime | undefined = cliOptions?.runtime;
+  let d1: OpenedD1 | undefined;
   try {
-    runtime ??= await createCliParityRuntime({
-      recordLiveFx: args.recordLiveFx,
-      currencies,
-    });
+    if (!runtime) {
+      d1 = await openCaptureD1(args.persistTo!);
+      runtime = await createCliParityRuntime({
+        recordLiveFx: args.recordLiveFx,
+        currencies,
+        d1Binding: d1.binding,
+      });
+    }
 
     const userId = args.userId ?? reused.userId ?? runtime.getCurrentUserId();
     const options: CaptureOptions = {
@@ -1350,12 +1381,17 @@ export async function runCaptureCli(
 
     return 0;
   } catch (error) {
+    if (error instanceof MigrationError) {
+      console.error(error.message);
+      return error.exitCode;
+    }
     console.error(formatSanitizedCliError(error, "Parity capture failed"));
     return error instanceof SanitizedParityError ? 2 : 1;
   } finally {
     if (ownsRuntime) {
       await runtime?.dispose?.();
     }
+    await d1?.dispose();
   }
 }
 

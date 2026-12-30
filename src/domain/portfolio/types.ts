@@ -7,8 +7,13 @@ import type { TransactionType } from "@/domain/transaction/transaction.types";
  * Symbol-keyed and enumerable so it survives shallow object spreads (`{ ...tx }`)
  * inside internal calculations while remaining hidden from `Object.keys`,
  * `for...in`, `JSON.stringify`, and CSV serialization.
+ *
+ * Registered globally so copies of this module, such as the parity capture's
+ * isolated imports, read the rank the repositories attached.
  */
-export const LEDGER_SEQUENCE = Symbol("simplefolio.ledgerSequence");
+export const LEDGER_SEQUENCE: unique symbol = Symbol.for(
+  "simplefolio.ledgerSequence",
+);
 
 /** Returns a shallow copy of `entry` tagged with an ascending recorded-order rank. */
 export function withLedgerSequence<T extends object>(

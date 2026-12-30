@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
 import {
   createDatabase,
@@ -10,11 +8,14 @@ import {
   setTestDbResolver,
   type Database,
 } from "@/data/db";
-
-const execFileAsync = promisify(execFile);
+import {
+  applyMigrations,
+  createIsolatedProject,
+  d1Binding,
+  withSanitizedEnv,
+} from "../../scripts/migration/wrangler";
 
 export const REPO_ROOT = resolve(__dirname, "../..");
-export const WRANGLER_CONFIG_PATH = resolve(REPO_ROOT, "wrangler.jsonc");
 export const MIGRATIONS_DIR = resolve(REPO_ROOT, "migrations");
 
 /**
@@ -59,7 +60,7 @@ export async function applyLocalMigrations(
 ): Promise<string[]> {
   await binding
     .prepare(
-      `CREATE TABLE IF NOT EXISTS d1_migrations (
+      `CREATE TABLE IF NOT EXISTS "d1_migrations" (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT UNIQUE,
         applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
@@ -135,41 +136,30 @@ export async function createLocalD1(
     persistPath,
   } = options;
 
-  const previousDotEnvFlag = process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV;
-  const previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
-  const isolatedConfigDir = await mkdtemp(
-    join(tmpdir(), "simplefolio-d1-xdg-"),
+  // A temporary config and environment, so no `.env` or `.dev.vars` is read.
+  const project = createIsolatedProject(
+    d1Binding({ databaseName: "simplefolio" }),
   );
-  process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "false";
-  process.env.XDG_CONFIG_HOME = isolatedConfigDir;
+  const removeProject = () => project.dispose();
 
   let proxy: PlatformProxy<CloudflareEnv>;
   try {
-    proxy = await getPlatformProxy<CloudflareEnv>({
-      configPath: WRANGLER_CONFIG_PATH,
-      envFiles: [],
-      persist: persistPath ? { path: persistPath } : false,
-    });
+    proxy = await withSanitizedEnv(project.dir, false, () =>
+      getPlatformProxy<CloudflareEnv>({
+        configPath: project.configPath,
+        envFiles: [],
+        persist: persistPath ? { path: persistPath } : false,
+      }),
+    );
   } catch (error) {
-    await rm(isolatedConfigDir, { recursive: true, force: true });
+    removeProject();
     throw error;
-  } finally {
-    if (previousDotEnvFlag === undefined) {
-      delete process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV;
-    } else {
-      process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = previousDotEnvFlag;
-    }
-    if (previousXdgConfigHome === undefined) {
-      delete process.env.XDG_CONFIG_HOME;
-    } else {
-      process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
-    }
   }
 
   const binding = proxy.env.DB;
   if (!binding) {
     await proxy.dispose();
-    await rm(isolatedConfigDir, { recursive: true, force: true });
+    removeProject();
     throw new Error('Wrangler config is missing the "DB" D1 binding.');
   }
 
@@ -189,7 +179,7 @@ export async function createLocalD1(
   } catch (error) {
     if (bindGlobal) setTestDbResolver(null);
     await proxy.dispose();
-    await rm(isolatedConfigDir, { recursive: true, force: true });
+    removeProject();
     throw error;
   }
 
@@ -206,7 +196,7 @@ export async function createLocalD1(
       try {
         await proxy.dispose();
       } finally {
-        await rm(isolatedConfigDir, { recursive: true, force: true });
+        removeProject();
       }
     },
   };
@@ -224,33 +214,10 @@ export interface WranglerMigrationRunResult {
 export async function runWranglerMigrationsLocal(
   persistDir: string,
 ): Promise<WranglerMigrationRunResult> {
-  const wranglerBin = resolve(REPO_ROOT, "node_modules/.bin/wrangler");
-  const xdgConfigHome = join(persistDir, ".xdg-config");
-  const { stdout, stderr } = await execFileAsync(
-    wranglerBin,
-    [
-      "d1",
-      "migrations",
-      "apply",
-      "DB",
-      "--local",
-      "--force",
-      "--persist-to",
-      persistDir,
-      "--config",
-      WRANGLER_CONFIG_PATH,
-    ],
-    {
-      cwd: REPO_ROOT,
-      env: {
-        ...process.env,
-        CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
-        WRANGLER_HIDE_BANNER: "true",
-        XDG_CONFIG_HOME: xdgConfigHome,
-      },
-    },
-  );
-  return { stdout, stderr };
+  return applyMigrations({
+    persistTo: persistDir,
+    databaseName: "simplefolio",
+  });
 }
 
 /**

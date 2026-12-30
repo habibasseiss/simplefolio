@@ -16,6 +16,12 @@
     "test:d1": "vitest run --config vitest.d1.config.ts",
     "test:workerd": "vitest run --config vitest.workerd.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "migration:export": "jiti scripts/migration/export-pg.ts",
+    "migration:separate-ties": "jiti scripts/migration/separate-ties.ts",
+    "migration:prepare": "jiti scripts/migration/prepare-d1.ts",
+    "migration:import": "jiti scripts/migration/import-d1.ts",
+    "migration:verify": "jiti scripts/migration/verify.ts",
+    "migration:rehearse": "jiti scripts/migration/rehearse.ts",
     "parity:capture": "jiti scripts/parity/capture.ts",
     "parity:compare": "jiti scripts/parity/compare.ts",
     "cf:build": "jiti scripts/cf-build-guard.ts",
@@ -50,6 +56,8 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.1",
+    "@electric-sql/pglite-socket": "0.1.1",
     "@tailwindcss/postcss": "^4.3.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",

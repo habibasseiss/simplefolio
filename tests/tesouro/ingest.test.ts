@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
+import {
+  createIsolatedProject,
+  withSanitizedEnv,
+  type IsolatedProject,
+} from "../../scripts/migration/wrangler";
 import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 import { tesouroPrices } from "@/integrations/tesouro/provider";
 import {
@@ -28,7 +32,6 @@ import {
   TESOURO_CSV_HEADER,
 } from "./fixtures";
 
-const WRANGLER_CONFIG_PATH = resolve(__dirname, "../../wrangler.jsonc");
 const SOURCE_URL = "https://tesouro.example.test/PrecoTaxaTesouroDireto.csv";
 
 function makeCsvFetch(
@@ -94,32 +97,22 @@ function makeEnv(
 describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
   let proxy: PlatformProxy<CloudflareEnv>;
   let bucket: R2Bucket;
-  let isolatedXdgDir: string;
+  let project: IsolatedProject;
 
   beforeAll(async () => {
-    const prevDotEnv = process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV;
-    const prevXdg = process.env.XDG_CONFIG_HOME;
-    isolatedXdgDir = await mkdtemp(join(tmpdir(), "simplefolio-r2-xdg-"));
-    process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = "false";
-    process.env.XDG_CONFIG_HOME = isolatedXdgDir;
-    try {
-      proxy = await getPlatformProxy<CloudflareEnv>({
-        configPath: WRANGLER_CONFIG_PATH,
+    // A temporary config and environment, so no `.env` or `.dev.vars` is read.
+    project = createIsolatedProject({
+      r2_buckets: [
+        { binding: "TESOURO_BUCKET", bucket_name: "simplefolio-tesouro" },
+      ],
+    });
+    proxy = await withSanitizedEnv(project.dir, false, () =>
+      getPlatformProxy<CloudflareEnv>({
+        configPath: project.configPath,
         envFiles: [],
         persist: false,
-      });
-    } finally {
-      if (prevDotEnv === undefined) {
-        delete process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV;
-      } else {
-        process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = prevDotEnv;
-      }
-      if (prevXdg === undefined) {
-        delete process.env.XDG_CONFIG_HOME;
-      } else {
-        process.env.XDG_CONFIG_HOME = prevXdg;
-      }
-    }
+      }),
+    );
 
     if (!proxy.env.TESOURO_BUCKET) {
       throw new Error(
@@ -141,9 +134,7 @@ describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
     if (proxy) {
       await proxy.dispose();
     }
-    if (isolatedXdgDir) {
-      await rm(isolatedXdgDir, { recursive: true, force: true });
-    }
+    project?.dispose();
   });
 
   it("matches sibling /quotes and /quotes/history fixtures across title, compra/venda, maturity, date/fromDate, sort, pagination, accents, decimal commas and '+' symbols", async () => {
