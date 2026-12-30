@@ -296,3 +296,89 @@ describe("a DRIP dated on the next ex-date", () => {
     expect(unclear.errors[0].error).toContain("2024-07-08 could be");
   });
 });
+
+const ORDERS = ["as listed", "reversed"] as const;
+const inOrder = <T>(order: (typeof ORDERS)[number], rows: T[]) =>
+  order === "reversed" ? [...rows].reverse() : rows;
+const unchanged = async () =>
+  (await stored()).map((tx) => [tx.id, +tx.date, tx.type, tx.quantity]).sort();
+
+describe.each(ORDERS)("an unnamed DRIP on a moved date, rows %s", (order) => {
+  it("holds the scheduled import until its dividend is recorded", async () => {
+    const { dividend, drip } = await setup();
+    feed(pay("2024-06-01"), pay("2024-06-01", 0.5));
+    expect(await importAllDividends(USER)).toMatchObject({ inserted: 2 });
+    for (const row of await stored()) {
+      if (+row.date !== +day("2024-06-01")) continue;
+      if (row.type === "BUY") await deleteTransaction(row.id);
+      else if (row.unitPrice === 0.5) await deleteTransaction(row.id);
+      else await updateTransaction(row.id, { date: day("2024-06-08") });
+    }
+    // Recreated here so that the test controls the order of the rows.
+    for (const row of inOrder(order, [
+      { ...drip("2024-06-08"), notes: "DRIP auto-buy. Ex-date: 2024-06-01" },
+      { ...drip("2024-06-08"), quantity: 5, notes: "broker" },
+    ])) {
+      await createTransactions([row]);
+    }
+    feed(pay("2024-06-01"), pay("2024-06-01", 0.5), pay("2024-07-01"));
+
+    const before = await unchanged();
+    const held = await importAllDividends(USER);
+    expect(held.inserted).toBe(0);
+    expect(held.errors[0].error).toContain("Ambiguous");
+    expect(held.errors[0].error).toContain("2024-06-01");
+    expect(await unchanged()).toEqual(before);
+
+    await createTransactions([{ ...dividend("2024-06-08"), unitPrice: 0.5 }]);
+    expect(await importAllDividends(USER)).toMatchObject({
+      inserted: 1,
+      errors: [],
+    });
+    expect((await on("2024-07-01", "DIVIDEND"))[0].quantity).toBe(115);
+    expect((await stored()).filter((tx) => tx.isDrip)).toHaveLength(3);
+  });
+});
+
+describe.each(ORDERS)("a later ex-date half recorded, rows %s", (order) => {
+  it("holds a late DRIP instead of crediting it to June", async () => {
+    const { dividend, drip } = await setup();
+    feed(
+      pay("2024-06-01"),
+      pay("2024-06-01"),
+      pay("2024-07-01"),
+      pay("2024-07-01", 0.5),
+      pay("2024-08-01"),
+    );
+    for (const row of inOrder(order, [
+      dividend("2024-06-01"),
+      dividend("2024-06-01"),
+      drip("2024-06-01"),
+      { ...dividend("2024-07-01"), quantity: 110 },
+      { ...drip("2024-07-01"), quantity: 11 },
+      { ...drip("2024-07-08"), quantity: 5.5 },
+    ])) {
+      await createTransactions([row]);
+    }
+
+    const before = await unchanged();
+    const held = await importAllDividends(USER);
+    expect(held.inserted).toBe(0);
+    expect(held.errors[0].error).toContain("1 of 2");
+    expect(held.errors[0].error).toContain("2024-07-08");
+    expect(await unchanged()).toEqual(before);
+
+    // The buy was for July's second payout, and June's second was cash.
+    await createTransactions([
+      { ...dividend("2024-07-08"), quantity: 110, unitPrice: 0.5 },
+    ]);
+    const june = (await on("2024-06-01", "DIVIDEND"))[0];
+    await updateTransaction(june.id, { notes: "[no-drip]" });
+    expect(await importAllDividends(USER)).toMatchObject({
+      inserted: 1,
+      errors: [],
+    });
+    expect((await on("2024-08-01", "DIVIDEND"))[0].quantity).toBe(126.5);
+    expect((await stored()).filter((tx) => tx.isDrip)).toHaveLength(4);
+  });
+});

@@ -885,3 +885,85 @@ describe("planDividendImportEvents", () => {
     });
   });
 });
+
+describe("holding instead of guessing who owns a DRIP buy", () => {
+  const run = (
+    transactions: DividendLedgerEntry[],
+    dividends: ReturnType<typeof dividend>[],
+  ) =>
+    planDividendImportEvents({
+      ...defaultScope,
+      transactions: [
+        entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
+        ...transactions,
+      ],
+      dividends,
+      findPrice: () => 10,
+      nraTax: null,
+    });
+  const paid = (date: string, quantity = 100, unitPrice = 1) =>
+    entry("DIVIDEND", date, quantity, { unitPrice });
+  const drip = (date: string, quantity = 10, notes?: string) =>
+    entry("BUY", date, quantity, { isDrip: true, unitPrice: 10, notes });
+
+  it.each(["as listed", "reversed"])(
+    "when a later ex-date is half recorded, rows %s",
+    (order) => {
+      const rows = [
+        paid("2024-06-01"),
+        paid("2024-06-01"),
+        drip("2024-06-01"),
+        paid("2024-07-01", 110),
+        drip("2024-07-01", 11),
+        drip("2024-07-08", 5.5),
+      ];
+      const result = run(order === "reversed" ? rows.reverse() : rows, [
+        dividend("2024-06-01"),
+        dividend("2024-06-01"),
+        dividend("2024-07-01"),
+        dividend("2024-07-01", 0.5),
+        dividend("2024-08-01"),
+      ]);
+      expect(result.events).toEqual([]);
+      expect(result.missingReinvestments).toMatchObject([
+        { covered: 1, recorded: 2, laterBuy: { date: day("2024-07-08") } },
+      ]);
+    },
+  );
+
+  it.each(["as listed", "reversed"])(
+    "when an unnamed buy shares a moved dividend's date, rows %s",
+    (order) => {
+      const claim = {
+        eventKey: buildDividendImportEventKey({
+          ...defaultScope,
+          exDate: day("2024-06-01"),
+          amount: 1,
+        }),
+        provider: defaultScope.provider,
+        accountId: defaultScope.accountId,
+        symbol: defaultScope.symbol,
+        exDate: day("2024-06-01"),
+      };
+      const drips = [
+        drip("2024-06-08", 10, "DRIP auto-buy. Ex-date: 2024-06-01"),
+        drip("2024-06-08", 5, "broker"),
+      ];
+      const result = run(
+        [
+          { ...paid("2024-06-08"), importClaim: claim },
+          ...(order === "reversed" ? drips.reverse() : drips),
+        ],
+        [
+          dividend("2024-06-01"),
+          dividend("2024-06-01", 0.5),
+          dividend("2024-07-01"),
+        ],
+      );
+      expect(result.events).toEqual([]);
+      expect(result.ambiguousDates.map((d) => d.exDate)).toEqual([
+        day("2024-06-01"),
+      ]);
+    },
+  );
+});

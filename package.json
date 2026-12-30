@@ -22,6 +22,8 @@
     "migration:import": "jiti scripts/migration/import-d1.ts",
     "migration:verify": "jiti scripts/migration/verify.ts",
     "migration:rehearse": "jiti scripts/migration/rehearse.ts",
+    "first-sync:record": "jiti scripts/first-sync/record.ts",
+    "first-sync:compare": "jiti scripts/first-sync/compare.ts",
     "parity:capture": "jiti scripts/parity/capture.ts",
     "parity:compare": "jiti scripts/parity/compare.ts",
     "cf:build": "jiti scripts/cf-build-guard.ts",

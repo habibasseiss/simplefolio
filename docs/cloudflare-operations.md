@@ -109,7 +109,9 @@ npx wrangler r2 object get simplefolio-tesouro-<env>/active.json --remote --pipe
 ```
 
 Only a readback with the new `versionId` and `latestBaseDate` counts. Then run
-the deploy again. This procedure has not been run against Cloudflare.
+the deploy again. **During the production cutover, do not run the plain command
+above:** use the `--maintenance` command of section 11, step 8, so the first
+deployment stays frozen. This procedure has not been run against Cloudflare.
 
 ### Maintenance (write freeze)
 
@@ -584,9 +586,9 @@ to the reopened app, not only the restore command.
 - [ ] Capacity record and the test at twice the observed history.
 - [ ] Provider egress gate (section 3.2) and two staging sync runs (section 3.1).
 - [ ] The deployed sync Worker's own binding, secret and cron, on Cloudflare.
-- [ ] First dividend sync after cutover: compare the old and new imports on a
-      private migrated copy with the same provider data, and have the owner
-      approve every difference (pre-staging review; procedure not written).
+- [ ] First dividend sync after cutover: run the comparison of section 12 on a
+      rehearsal export, and have the owner review every item. It is run again,
+      and reviewed again, on the cutover export (section 11, step 6).
 - [ ] Every "pending" drill above.
 
 Enabling a schedule is a deliberate change: add the cron to that environment
@@ -594,26 +596,47 @@ Enabling a schedule is a deliberate change: add the cron to that environment
 
 ## 11. Production cutover (first deployment)
 
-Never deploy the production app before step 6: a deploy applies migrations, and
+Never deploy the production app before step 8: a deploy applies migrations, and
 `migration:prepare` refuses a database that is not blank. None of this has been
 run remotely. Work from one clean checkout of the accepted release, and keep
 `private/` (git-ignored, plaintext financial data) off shared storage.
 
 Before starting: section 10 is closed, production is provisioned (section 1)
 with its `database_id` committed, and its Access applications and WAF rule are
-ready. No production Worker named `simplefolio-production` exists yet.
+ready. No production Worker named `simplefolio-production` exists yet. Open a
+private release record; it collects the old image digest, the last completed
+cron run, the snapshot time, the database name and UUID, the Tesouro `versionId`,
+the Worker version IDs, every verification result, the comparison approval and
+the write boundary (step 10). Keep the current agent `SIMPLEFOLIO_URL` and the
+old routing in it: rollback needs them.
+
+**Until step 10, any failed check means rollback A** (section 8): the old app
+and its database are untouched. Before step 8 nothing new is serving, so that is
+restarting the old app and exactly one cron.
 
 1. **Freeze the old app.** Stop its scheduler and the app, and wait for a sync
    in progress to finish; no other writer may remain. PostgreSQL stays up.
 
-   Run these in the old app's own directory, which holds its `.env`, not in the
-   release checkout (a deploy refuses env files).
+   The plan names the NAS compose file `../simplefolio_docker/compose.yaml`
+   (relative to the source checkout on the NAS). It is not in this repository,
+   so the service names `app`, `cron` and `db` and the database `simplefolio`
+   below are assumptions. Confirm them first, and replace them where they
+   differ. Both commands print names only; never paste the output of a plain
+   `config`, which includes secrets.
 
    ```bash
-   docker compose stop cron   # check the app log: no sync still running
-   docker compose stop app
+   export COMPOSE=/absolute/path/to/simplefolio_docker/compose.yaml
+   docker compose -f "$COMPOSE" config --services
+   docker compose -f "$COMPOSE" exec -T db psql -U postgres -Atc "SELECT datname FROM pg_database WHERE NOT datistemplate"
+   ```
+
+   Then, from a private directory outside the release checkout:
+
+   ```bash
+   docker compose -f "$COMPOSE" stop cron   # check the app log: no sync still running
+   docker compose -f "$COMPOSE" stop app
    mkdir -p -m 700 backups
-   (umask 077; docker compose exec -T db pg_dump -U postgres -Fc simplefolio > backups/cutover.dump)
+   (umask 077; docker compose -f "$COMPOSE" exec -T db pg_dump -U postgres -Fc simplefolio > backups/cutover.dump)
    ```
 
    Keep this dump outside retention (rollback, section 8).
@@ -627,7 +650,27 @@ ready. No production Worker named `simplefolio-production` exists yet.
    unset MIGRATION_SOURCE_URL
    ```
 
-3. **Prepare** the blank database.
+3. **Test-restore the dump** into a new scratch database, and export it. An
+   unrestored dump is not a rollback. `createdb` must succeed: if the name
+   exists, choose another, and drop only the database you created here.
+
+   ```bash
+   docker compose -f "$COMPOSE" exec -T db createdb -U postgres simplefolio_restore_test
+   docker compose -f "$COMPOSE" exec -T db pg_restore -U postgres --exit-on-error -d simplefolio_restore_test < <private dir>/backups/cutover.dump
+
+   read -rs MIGRATION_SOURCE_URL && export MIGRATION_SOURCE_URL   # same URL, database simplefolio_restore_test
+   npm run migration:export -- --out private/restore-test
+   unset MIGRATION_SOURCE_URL
+   cmp private/cutover/manifest.json private/restore-test/manifest.json && echo "restore verified"
+
+   docker compose -f "$COMPOSE" exec -T db dropdb -U postgres simplefolio_restore_test
+   rm -rf private/restore-test
+   ```
+
+   The manifests hold the row count and checksum of all six tables. No output
+   from `cmp` other than the confirmation means they are equal.
+
+4. **Prepare** the blank database.
 
    ```bash
    export CLOUDFLARE_ACCOUNT_ID=<account id>
@@ -635,40 +678,154 @@ ready. No production Worker named `simplefolio-production` exists yet.
    npm run migration:prepare -- --target remote --env production --database-id <uuid> --confirm-inactive
    ```
 
-4. **Import.**
+5. **Import and verify.** Verification must list every table as verified and
+   report `foreign_key_check empty, quick_check ok`.
 
    ```bash
    npm run migration:import -- --target remote --env production --database-id <uuid> --confirm-inactive --from private/cutover
-   ```
-
-5. **Verify.** It must list every table as verified and report
-   `foreign_key_check empty, quick_check ok`.
-
-   ```bash
    npm run migration:verify -- --target remote --env production --database-id <uuid> --from private/cutover
    ```
 
-   If step 3, 4 or 5 fails, stop. Do not retry into a partial database: create a
-   new one, commit its UUID and start again at step 3.
+   If step 4 or 5 fails, stop. Do not retry into a partial database. Keep the
+   failed one for diagnosis, create `simplefolio-production-<suffix>`, commit
+   **both its name (`database_name`) and its UUID (`database_id`)** in
+   `env.production` of `wrangler.jsonc`, and start again at step 4 with the new
+   UUID. A changed UUID under the old name is refused at deploy time.
 
-6. **Publish Tesouro** to the production bucket (section 2, "First Tesouro
-   publication", with `--env production`), then make the **first deployment,
-   frozen**:
+6. **Compare the first sync** on this export (section 12), and get the owner's
+   review of the whole report. Do not continue without it.
+
+7. **Publish Tesouro** to the production bucket (section 2, "First Tesouro
+   publication", with `--env production`). Do not run the plain deploy that
+   section ends with.
+
+8. Make the **first deployment, frozen**:
 
    ```bash
    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --maintenance
    ```
 
-7. Set the production secrets (section 2), attach the hostname behind Access and
-   the WAF rule, and check, still frozen: the smoke suite with
-   `--expect-maintenance` (`workers/sync/README.md`), owner and agent reads, and
-   the shadow comparison (section 5). Take the frozen cutover backup (section 4)
-   before D1 accepts its first write.
-8. Only when every check passes, lift the freeze:
+9. Still frozen:
+   - set the production secrets (section 2) and attach the hostname behind
+     Access and the WAF rule;
+   - run the smoke suite with `--expect-maintenance` (`workers/sync/README.md`);
+   - **switch the agents.** On each agent machine, set `SIMPLEFOLIO_URL` to the
+     new `https://` URL, `SIMPLEFOLIO_ACCESS_HOST` to its hostname, and
+     `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` to the production
+     service token (`skills/simplefolio/SKILL.md`; an exported variable
+     overrides `.env`). Then make one owner read and one agent read;
+   - check charts, the tax report and export, and run the shadow comparison
+     (section 5);
+   - take the frozen cutover backup (section 4). It is the `--before` of any
+     rollback.
 
-   ```bash
-   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze
-   ```
+10. **Record the write boundary**, then lift the freeze. Write the UTC time and
+    the backup manifest's name into the release record *before* running the
+    command: from that moment D1 may hold writes that PostgreSQL does not, and
+    rollback A no longer applies (use B).
 
-   Schedules stay disabled until their own gates pass. Delete `private/cutover`
-   once reconciled.
+    ```bash
+    date -u +%Y-%m-%dT%H:%M:%SZ
+    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze
+    ```
+
+    Schedules stay disabled until their own gates pass. Unfreezing also enables
+    manual syncs and dividend imports in the browser, which is why step 6 comes
+    first. Delete `private/cutover` and the comparison directory once
+    reconciled; keep the report's hash and the approval.
+
+## 12. First-sync comparison
+
+The first sync after cutover can add, hold or size dividends and reinvestments
+differently from the old release, and parity cannot show it: parity compares
+the ledger before any sync writes to it. This comparison runs, on two
+disposable copies of one export:
+
+- the **legacy release** (tag `cloudflare-migration-baseline-v1`, commit
+  `1ede724`: the application code of `8773111`) on an in-memory PostgreSQL;
+- **this checkout** on a temporary local D1,
+
+both through the sync's steps (Yahoo prices, dividends, PTAX, FX snapshots)
+with the same recorded provider data. It reads no database URL, touches no real
+database and calls no provider.
+
+**Preconditions.** Stop if one does not hold.
+
+- The NAS runs the application code of `8773111`, or one identical to it where
+  the sync is concerned:
+  `git diff --stat <deployed commit> 8773111 -- src/services src/domain src/data src/integrations prisma`
+  prints nothing.
+- `git rev-parse 'cloudflare-migration-baseline-v1^{commit}'` prints
+  `1ede7240acff17ee63e6011d62f670f343f9e7d5`.
+- `NRA_TAX` on the NAS equals `env.production.vars.NRA_TAX` in
+  `wrangler.jsonc`. Pass that value as `--nra-tax` (or `none` if unset).
+- A clean checkout of the release being deployed, after `npm ci`, on an
+  owner-controlled encrypted disk. The report header must say
+  `newCheckoutModified: false` and name that release as `newCommit`.
+
+**1. Record provider data.** This step, and only this one, calls Yahoo and
+PTAX, sending the export's symbols, currencies and date ranges from your
+machine. Record shortly before the cutover.
+
+```bash
+npm run first-sync:record -- --from private/cutover --out private/first-sync/provider.json
+```
+
+**2. Compare.** `--out` must be a new or empty directory under `private/`.
+
+```bash
+npm run first-sync:compare -- --from private/cutover \
+  --provider private/first-sync/provider.json \
+  --nra-tax 0.3 --out private/first-sync/run-1
+echo "exit $?"
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Neither release added, changed or held anything, and nothing differs |
+| 1 | A report was written and **needs the owner's review** |
+| 2 | Nothing was compared: fix the cause and run again. Never proceed |
+
+Repeating the command with a new `--out` must give the same summary. The
+terminal shows only counts, the report path and its SHA-256.
+
+**3. Review.** `report.md` (and `report.json`) are owner-only files with account
+names, symbols and amounts. Do not copy them into tickets, chat or CI. The owner
+reads, in full:
+
+- every dividend and reinvestment **added** by each release, and those marked
+  **backdated** (dated on or before a dividend already on record for that
+  account and symbol);
+- every **held** payout and warning;
+- every existing row that was **changed** or removed;
+- every **difference**: rows only one release adds, payouts with different
+  amounts, positions, cost basis and income per year, the Brazilian tax report
+  per year, and stored prices and rates.
+
+A difference is not waived by being small, expected or explained elsewhere. For
+each one the owner records approval, or rejects it. Known examples: the new
+release adds a same-day payout the old one never saved (changing past income
+and tax), and holds a later payout where it cannot tell which DRIP belongs to
+which dividend.
+
+**4. Gate.** Record in the release record: the report's SHA-256, the export
+manifest and recording hashes from its header, the owner's name, the date and
+the decision per item. **Without that approval, do not unfreeze, do not press
+any sync or dividend import button, and do not enable a schedule.** If an item
+is rejected, stay on the old app (rollback A). Correct the ledger there, or fix
+the code, then export and compare again. Any new export, recording or release
+voids the earlier approval.
+
+A nonzero `missingRates` count means a tax report left conversions out, the
+same way for both releases perhaps, so no difference shows it. Record again or
+explain it before approving. An interrupted run can leave a plaintext copy in a
+`work-*` directory under `--out`: delete that directory.
+
+**Limits.** The result holds for the recorded data only: a payout announced or
+a price revised afterwards is not covered, so read the first real sync's report
+too. Replay returns entries dated from the requested day, which may differ at
+the edge from Yahoo's own range handling. Both sides get this release's
+provider data, so a difference between the old and new Yahoo libraries in how
+they read a date or amount is not shown. Tesouro prices are not synced. Tax
+figures use each release's own calculator, so they can include calculation
+differences besides sync effects.

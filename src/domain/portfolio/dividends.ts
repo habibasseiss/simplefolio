@@ -331,6 +331,7 @@ export function planDividendImportEvents({
         transactions,
         claimedByIndex,
         exDates: feedExDates,
+        payoutCounts: feedDays.map(([, listed]) => listed.length),
         payout: dayIdx - 1,
         singlePayout: previous.length === 1,
         nraTax,
@@ -618,6 +619,23 @@ export function planDividendImportEvents({
         toIsoDate(tx.date) === isoDate &&
         (namedExDate(tx) ?? isoDate) === isoDate,
     );
+    // A moved dividend takes its buy along. Which one that is cannot be told
+    // when an unnamed buy and another one share the date it moved to.
+    const sharesMovedDate = [...dayClaimMatches.values()].some((txIdx) => {
+      const movedTo = toIsoDate(transactions[txIdx].date);
+      if (movedTo === isoDate) return false;
+      const buys = ledger.filter(
+        (tx) =>
+          isDripBuy(tx) &&
+          !accountedDrips.has(tx) &&
+          toIsoDate(tx.date) === movedTo &&
+          (namedExDate(tx) ?? isoDate) === isoDate,
+      );
+      const recorded = transactions.filter(
+        (tx) => tx.type === "DIVIDEND" && toIsoDate(tx.date) === movedTo,
+      );
+      return buys.length > recorded.length && buys.some((tx) => !namedExDate(tx));
+    });
     // Buys that moved together with an already matched dividend.
     const movedWithDividend = new Set<DividendLedgerEntry>();
     for (const txIdx of dayClaimMatches.values()) {
@@ -644,9 +662,10 @@ export function planDividendImportEvents({
 
     if (
       isReinvestingDay &&
-      keyed.length > 1 &&
-      onDay.length > 0 &&
-      onDay.length + movedWithDividend.size > totalMatchedExisting
+      (sharesMovedDate ||
+        (keyed.length > 1 &&
+          onDay.length > 0 &&
+          onDay.length + movedWithDividend.size > totalMatchedExisting))
     ) {
       plan.skipped += totalMatchedExisting;
       plan.ambiguousDates.push({
@@ -777,13 +796,15 @@ function matchClaimsByAmount(
  * Checks that dividends recorded by hand for one ex-date have their
  * reinvestment. No buy at all reads as cash; buys for only some of them, or a
  * nearby buy of another value, mean the ledger is half recorded. A flagged buy
- * after a later ex-date that has no dividend could belong to either payout. A
+ * after a later ex-date with fewer dividends than the feed lists could belong
+ * to either payout. A
  * single payout is only checked while it is the latest recorded one.
  */
 function checkReinvestment({
   transactions,
   claimedByIndex,
   exDates,
+  payoutCounts,
   payout,
   singlePayout,
   nraTax,
@@ -792,6 +813,8 @@ function checkReinvestment({
   claimedByIndex: ReadonlyMap<number, ResolvedClaim>;
   /** Every ex-date of the feed, oldest first. */
   exDates: readonly Date[];
+  /** How many payouts the feed lists on each of `exDates`. */
+  payoutCounts: readonly number[];
   /** Index in `exDates` of the payout to check; a later one must exist. */
   payout: number;
   singlePayout: boolean;
@@ -825,7 +848,7 @@ function checkReinvestment({
   const { open, used, recorded } = own;
 
   // A flagged buy without a note can settle after a later ex-date. It is taken
-  // only if that payout is recorded and does not need it.
+  // only if that date's payouts are all recorded and do not need it.
   let laterBuy: MissingReinvestment["laterBuy"];
   const exDays = new Set(exDates.map(toIsoDate));
   for (const buy of sortByDate(transactions)) {
@@ -848,7 +871,7 @@ function checkReinvestment({
       exDates[later],
       exDates[later + 1],
     );
-    if (laterRecorded.rows.length === 0) {
+    if (laterRecorded.rows.length < payoutCounts[later]) {
       laterBuy ??= { date: buy.date, exDate: exDates[later] };
       continue;
     }
