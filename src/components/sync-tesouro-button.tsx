@@ -5,17 +5,31 @@ import { syncBondPricesAction } from "@/actions/sync.actions";
 import { SyncButton, toastError } from "@/components/sync-button";
 
 async function run(toastId?: string | number) {
-  const { synced, errors } = await syncBondPricesAction();
-  if (errors.length > 0) {
-    toastError("Could not sync some bond prices", errors.join(", "), toastId);
-    return;
-  }
-  toast.success(
+  const { synced, errors, warnings } = await syncBondPricesAction();
+  const syncedSummary =
     synced > 0
       ? `Synced ${synced} bond price point${synced !== 1 ? "s" : ""}`
-      : "Bond prices are already up to date",
-    { id: toastId },
-  );
+      : "Bond prices are already up to date";
+
+  if (errors.length > 0) {
+    toastError("Could not sync some bond prices", errors.join(", "), toastId);
+    if (warnings && warnings.length > 0) {
+      toast.warning("Tesouro data freshness warning", {
+        description: warnings.join(" · "),
+      });
+    }
+    return;
+  }
+
+  if (warnings && warnings.length > 0) {
+    toast.warning("Bond prices synced from stale data", {
+      id: toastId,
+      description: `${warnings.join(" · ")} ${syncedSummary}.`,
+    });
+    return;
+  }
+
+  toast.success(syncedSummary, { id: toastId });
 }
 
 /** Triggers a manual sync of Tesouro Direto prices. */

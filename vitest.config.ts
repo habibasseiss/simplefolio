@@ -47,6 +47,17 @@ export default defineConfig({
           include: ["tests/smoke/**/*.test.ts"],
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          name: "tesouro",
+          environment: "node",
+          globals: true,
+          include: ["tests/tesouro/**/*.test.ts"],
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
+        },
+      },
     ],
   },
 });

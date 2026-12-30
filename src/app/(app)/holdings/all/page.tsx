@@ -14,6 +14,7 @@ import { SyncTesouroButton } from "@/components/sync-tesouro-button"
 import { TransactionTable } from "@/components/transaction-table"
 import { getCurrentUserId } from "@/data/user"
 import { computeChart, sliceChart } from "@/domain/portfolio/chart"
+import { getTesouroFreshness } from "@/integrations/tesouro/client"
 import { resolveDisplayCurrency } from "@/lib/display-currencies"
 import {
   isWithinRange,
@@ -44,6 +45,18 @@ export default async function AllHoldingsPage({
     getCurrentUserId(),
     resolveDisplayCurrency(params.currency),
   )
+  const hasTesouroBonds = portfolio.allTransactions.some(
+    (tx) => tx.instrumentProvider === "TESOURO",
+  )
+  const tesouroStatus = hasTesouroBonds ? await getTesouroFreshness() : null
+  const warnings = [...portfolio.warnings]
+  if (tesouroStatus?.status === "stale" && tesouroStatus.staleReason) {
+    warnings.push(tesouroStatus.staleReason)
+  } else if (tesouroStatus?.status === "unavailable") {
+    warnings.push(
+      "Tesouro Direto quote data is currently unavailable. Bond sync and live bond lookup may fail until the next ingestion succeeds.",
+    )
+  }
 
   // Chart the full history, then slice, so share counts stay correct.
   const chart = sliceChart(
@@ -81,7 +94,7 @@ export default async function AllHoldingsPage({
         <SyncTesouroButton />
         <ImportAllDividendsButton />
       </SetActions>
-      <PortfolioWarnings warnings={portfolio.warnings} />
+      <PortfolioWarnings warnings={warnings} />
 
       {chart.length > 0 && (
         <PortfolioValueChart

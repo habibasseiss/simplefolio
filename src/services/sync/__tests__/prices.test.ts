@@ -105,4 +105,26 @@ describe("syncPrices", () => {
     expect(await syncPrices("u")).toEqual({ synced: 1, errors: ["BAD"] });
     expect(console.error).toHaveBeenCalled();
   });
+
+  it("surfaces stale provider freshness warnings without discarding synced points", async () => {
+    vi.mocked(findTradedInstruments).mockResolvedValue([
+      traded("TESOURO_SELIC_2029", "TESOURO"),
+    ]);
+    PRICE_PROVIDERS.TESOURO.getFreshnessWarning = vi
+      .fn()
+      .mockResolvedValue(
+        "Tesouro Direto data is stale (latest quote date: 2025-11-28; expected at least 2025-12-02).",
+      );
+    try {
+      expect(await syncPrices("u", "TESOURO")).toEqual({
+        synced: 2,
+        errors: [],
+        warnings: [
+          "Tesouro Direto data is stale (latest quote date: 2025-11-28; expected at least 2025-12-02).",
+        ],
+      });
+    } finally {
+      delete PRICE_PROVIDERS.TESOURO.getFreshnessWarning;
+    }
+  });
 });

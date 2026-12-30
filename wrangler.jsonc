@@ -25,5 +25,11 @@
       "migrations_dir": "migrations",
       "migrations_pattern": "migrations/*.sql"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "TESOURO_BUCKET",
+      "bucket_name": "simplefolio-tesouro"
+    }
   ]
 }

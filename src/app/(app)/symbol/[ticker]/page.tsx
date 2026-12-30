@@ -22,6 +22,7 @@ import { toMajorUnit } from "@/domain/money"
 import { computeChart, sliceChart } from "@/domain/portfolio/chart"
 import { summarizeDividends } from "@/domain/portfolio/dividend-income"
 import { averageCost, buildPositions } from "@/domain/portfolio/position"
+import { getTesouroFreshness } from "@/integrations/tesouro/client"
 import { fetchQuote } from "@/integrations/yahoo"
 import { isWithinRange, parseDateRange, splitParam } from "@/lib/search-params"
 import { loadConverter } from "@/services/fx"
@@ -48,7 +49,7 @@ export default async function SymbolPage({
     "YAHOO") as ProviderId
   const isBond = instrument?.instrumentType === "BOND"
 
-  const [priceMap, quote] = await Promise.all([
+  const [priceMap, quote, tesouroStatus] = await Promise.all([
     findPrices([{ symbol, instrumentProvider }]),
     // Bonds have no live quote; their latest stored price is used instead.
     isBond
@@ -57,6 +58,7 @@ export default async function SymbolPage({
           console.error(`[symbol] quote failed for ${symbol}:`, error)
           return null
         }),
+    isBond ? getTesouroFreshness() : null,
   ])
   const prices = priceMap.get(symbol) ?? []
   const latest = prices.at(-1)
@@ -101,6 +103,13 @@ export default async function SymbolPage({
   if (missing.size > 0) {
     warnings.push(
       `No exchange rate for ${[...missing].join(", ")}. Amounts in it are left out.`,
+    )
+  }
+  if (tesouroStatus?.status === "stale" && tesouroStatus.staleReason) {
+    warnings.push(tesouroStatus.staleReason)
+  } else if (tesouroStatus?.status === "unavailable") {
+    warnings.push(
+      "Tesouro Direto quote data is currently unavailable. Displayed bond values use previously synced prices.",
     )
   }
 

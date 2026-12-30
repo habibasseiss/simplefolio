@@ -2,7 +2,11 @@ import { addDays, toIsoDate } from "@/domain/dates";
 import type { PricePoint } from "@/domain/portfolio/types";
 import { tickerToBondName } from "@/domain/tesouro/tesouro.schema";
 import type { PriceProvider } from "../types";
-import { fetchTesouroBonds, type TesouroBond } from "./client";
+import {
+  fetchTesouroBonds,
+  getTesouroFreshness,
+  type TesouroBond,
+} from "./client";
 
 const PAGE_SIZE = 500;
 
@@ -51,8 +55,20 @@ export function toWeeklyPrices(
   }));
 }
 
+async function getFreshnessWarning(): Promise<string | null> {
+  const status = await getTesouroFreshness();
+  if (status.status === "stale") {
+    return (
+      status.staleReason ??
+      `Tesouro Direto data is stale (latest quote date: ${status.latestBaseDate}).`
+    );
+  }
+  return null;
+}
+
 export const tesouroPrices: PriceProvider = {
   id: "TESOURO",
   label: "Tesouro Direto",
   fetchPrices,
+  getFreshnessWarning,
 };

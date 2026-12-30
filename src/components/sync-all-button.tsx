@@ -20,7 +20,7 @@ async function run(toastId?: string | number) {
       toastId,
     );
     if (warnings.length > 0) {
-      toast.warning("Dividend import warnings", {
+      toast.warning("Sync warnings", {
         description: warnings.join(" · "),
       });
     }
@@ -38,10 +38,16 @@ async function run(toastId?: string | number) {
 }
 
 function describeWarnings(report: SyncReport): string[] {
-  const { dividends } = report;
-  if ("error" in dividends || !dividends.warnings?.length) return [];
-  const symbols = dividends.warnings.map(({ symbol }) => symbol).join(", ");
-  return [`Dividends: skipped unverified historical payouts for ${symbols}`];
+  const warnings: string[] = [];
+  const { dividends, prices } = report;
+  if (!("error" in dividends) && dividends.warnings?.length) {
+    const symbols = dividends.warnings.map(({ symbol }) => symbol).join(", ");
+    warnings.push(`Dividends: skipped unverified historical payouts for ${symbols}`);
+  }
+  if (!("error" in prices) && prices.warnings?.length) {
+    warnings.push(...prices.warnings);
+  }
+  return warnings;
 }
 
 function describeProblems(report: SyncReport): string[] {

@@ -23,6 +23,8 @@ export interface PriceSyncResult {
   synced: number;
   /** Symbols that failed */
   errors: string[];
+  /** Non-fatal warnings (e.g. stale Tesouro Direto release) */
+  warnings?: string[];
 }
 
 /** Downloads missing prices for every instrument the user has ever traded. */
@@ -52,7 +54,28 @@ export async function syncPrices(
     },
   );
 
-  return { synced: counts.reduce((sum, count) => sum + count, 0), errors };
+  const warnings: string[] = [];
+  const syncedProviders = new Set<ProviderId>(
+    instruments.map((instrument) => instrument.instrumentProvider),
+  );
+  if (provider) syncedProviders.add(provider);
+
+  for (const id of syncedProviders) {
+    const checkFreshness = PRICE_PROVIDERS[id]?.getFreshnessWarning;
+    if (!checkFreshness) continue;
+    try {
+      const warning = await checkFreshness();
+      if (warning) warnings.push(warning);
+    } catch {
+      // Outages are already surfaced through per-symbol fetch errors
+    }
+  }
+
+  return {
+    synced: counts.reduce((sum, count) => sum + count, 0),
+    errors,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }
 
 async function loadStoredStates(providers: readonly ProviderId[]) {

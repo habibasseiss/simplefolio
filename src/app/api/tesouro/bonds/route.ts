@@ -1,5 +1,5 @@
-import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 import { NextResponse } from "next/server";
+import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 
 /**
  * GET /api/tesouro/bonds
@@ -11,6 +11,11 @@ import { NextResponse } from "next/server";
  * Query parameters:
  *   q      — optional title filter (case-insensitive partial match)
  *   type   — "compra" | "venda" (default: "compra")
+ *
+ * Freshness headers:
+ *   X-Tesouro-Status       — "current" | "stale" | "unavailable"
+ *   X-Tesouro-Latest-Date  — latest source quote date (YYYY-MM-DD)
+ *   X-Tesouro-Stale-Reason — explanation when X-Tesouro-Status is "stale"
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -18,13 +23,13 @@ export async function GET(request: Request) {
   const type = searchParams.get("type") === "venda" ? "venda" : "compra";
 
   try {
-    const { data: bonds } = await fetchTesouroBonds({
+    const { data: bonds, meta } = await fetchTesouroBonds({
       title: q || undefined,
       type,
       limit: 50,
     });
 
-    // Return a simplified shape for the UI
+    // Preserve simplified array shape for the UI
     const result = bonds.map((b) => ({
       id: b.id,
       title: b.type,
@@ -34,12 +39,27 @@ export async function GET(request: Request) {
       taxaCompra: b.taxaCompra,
     }));
 
-    return NextResponse.json(result);
+    const headers: Record<string, string> = {
+      "Cache-Control": "no-store",
+      "X-Tesouro-Status": meta.status ?? (meta.stale ? "stale" : "current"),
+      "X-Tesouro-Latest-Date": meta.fileDate,
+    };
+    if (meta.stale && meta.staleReason) {
+      headers["X-Tesouro-Stale-Reason"] = meta.staleReason;
+    }
+
+    return NextResponse.json(result, { headers });
   } catch (err) {
     console.error("[GET /api/tesouro/bonds] Error:", err);
     return NextResponse.json(
       { error: "Failed to fetch bond quotes" },
-      { status: 502 },
+      {
+        status: 502,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Tesouro-Status": "unavailable",
+        },
+      },
     );
   }
 }

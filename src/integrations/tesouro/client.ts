@@ -1,7 +1,13 @@
 /**
- * HTTP client for the Tesouro Direto pricing API.
- * Base URL is configured via the TESOURO_DIRETO_API_URL environment variable.
+ * Client for Tesouro Direto bond quotes backed by private R2 immutable releases.
+ * Preserves the legacy `fetchTesouroBonds` contract and response types.
  */
+
+import {
+  getTesouroStatus,
+  queryTesouroBonds,
+  type TesouroDatasetStatus,
+} from "./storage";
 
 export interface TesouroBond {
   id: string;
@@ -17,6 +23,10 @@ export interface TesouroBond {
   puCompra: number;
   /** Base unit price (PU) in BRL */
   puBase: number;
+  /** Redemption yield rate (% a.a.), present for venda / unfiltered queries */
+  taxaVenda?: number;
+  /** Redemption unit price (PU) in BRL, present for venda / unfiltered queries */
+  puVenda?: number;
 }
 
 export interface TesouroBondQuoteMeta {
@@ -26,6 +36,16 @@ export interface TesouroBondQuoteMeta {
   totalPages: number;
   source: string;
   fileDate: string;
+  /** Explicit release freshness status ("current" | "stale"). */
+  status?: "current" | "stale";
+  /** True when the active R2 release lags the expected Brazilian business day. */
+  stale?: boolean;
+  /** Human-readable explanation when `stale` is true. */
+  staleReason?: string;
+  /** Immutable R2 release identifier serving this query. */
+  versionId?: string;
+  /** ISO UTC publication timestamp of the active release. */
+  publishedAt?: string;
 }
 
 export interface TesouroBondQuotesResponse {
@@ -34,7 +54,7 @@ export interface TesouroBondQuotesResponse {
 }
 
 export interface FetchTesouroBondsParams {
-  /** "compra" | "venda" — defaults to "compra" */
+  /** "compra" | "venda" — defaults to "compra" when omitted by callers */
   type?: "compra" | "venda";
   /** Filter by bond name (case-insensitive partial match) */
   title?: string;
@@ -45,52 +65,24 @@ export interface FetchTesouroBondsParams {
   page?: number;
   limit?: number;
   sort?: string;
-  /** When true, uses /quotes/history endpoint (all historical dates) */
+  /** When true, queries full historical quotes instead of only the latest date */
   history?: boolean;
 }
 
-function getBaseUrl(): string {
-  const url = process.env.TESOURO_DIRETO_API_URL;
-  if (!url) {
-    throw new Error(
-      "TESOURO_DIRETO_API_URL is not set. Please configure this environment variable.",
-    );
-  }
-  return url.replace(/\/$/, ""); // strip trailing slash
-}
-
 /**
- * Fetches a paginated list of bond quotes from the Tesouro Direto API.
- * By default returns compra (purchase) quotes.
+ * Fetches a paginated list of bond quotes from the private R2 Tesouro release.
+ * Throws when R2 storage, active manifest, or referenced objects are unavailable.
+ * Returns an empty list only when a valid release genuinely has no matches.
  */
 export async function fetchTesouroBonds(
   params: FetchTesouroBondsParams = {},
 ): Promise<TesouroBondQuotesResponse> {
-  const baseUrl = getBaseUrl();
-  const searchParams = new URLSearchParams();
+  return queryTesouroBonds(params);
+}
 
-  if (params.type) searchParams.set("type", params.type);
-  if (params.title) searchParams.set("title", params.title);
-  if (params.date) searchParams.set("date", params.date);
-  if (params.fromDate) searchParams.set("fromDate", params.fromDate);
-  if (params.page != null) searchParams.set("page", String(params.page));
-  if (params.limit != null) searchParams.set("limit", String(params.limit));
-  if (params.sort) searchParams.set("sort", params.sort);
-
-  const endpoint = params.history ? "/quotes/history" : "/quotes";
-  const qs = searchParams.toString();
-  const url = `${baseUrl}${endpoint}${qs ? `?${qs}` : ""}`;
-
-  const response = await fetch(url, {
-    // Use next's cache: 'no-store' to always get fresh prices in server actions
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `Tesouro Direto API error: ${response.status} ${response.statusText}`,
-    );
-  }
-
-  return (await response.json()) as TesouroBondQuotesResponse;
+/** Returns dataset freshness status from a single manifest read. */
+export async function getTesouroFreshness(
+  now?: Date,
+): Promise<TesouroDatasetStatus> {
+  return getTesouroStatus(now);
 }
