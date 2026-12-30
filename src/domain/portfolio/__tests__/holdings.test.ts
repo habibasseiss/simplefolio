@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildHoldings, sumHoldings, splitByPosition } from "../holdings";
-import { buildPositions } from "../position";
-import type { LedgerEntry } from "../types";
+import { buildPositions, sortLedger } from "../position";
+import {
+  LEDGER_SEQUENCE,
+  withLedgerSequence,
+  type LedgerEntry,
+} from "../types";
 
 const trade = (
   type: LedgerEntry["type"],
@@ -75,6 +79,77 @@ describe("same-day trades", () => {
       shares: 0,
       cost: 0,
     });
+  });
+
+  it("uses ascending ledger sequence on timestamp ties even when input arrives newest first", () => {
+    // Exact repro: Sell 5 followed by two Buy 10 rows sharing the same createdAt
+    // (10 @ 100 recorded first, 10 @ 200 recorded second), arriving newest-first.
+    const sell5 = withLedgerSequence(
+      recorded(trade("SELL", "2025-08-01", 5, 150), 1),
+      1,
+    );
+    const buy100 = withLedgerSequence(
+      recorded(trade("BUY", "2025-08-01", 10, 100), 2),
+      2,
+    );
+    const buy200 = withLedgerSequence(
+      recorded(trade("BUY", "2025-08-01", 10, 200), 2),
+      3,
+    );
+
+    const newestFirst = [buy200, buy100, sell5];
+    expect(costOf(newestFirst)).toEqual({ shares: 15, cost: 2500 });
+
+    // Shallow spreads must preserve the symbol-keyed rank while JSON and Object.keys omit it.
+    const spread = newestFirst.map((entry) => ({ ...entry }));
+    expect(spread[0][LEDGER_SEQUENCE]).toBe(3);
+    expect(Object.keys(spread[0])).not.toContain("sequence");
+    expect(JSON.stringify(spread[0])).not.toContain("sequence");
+    expect(costOf(spread)).toEqual({ shares: 15, cost: 2500 });
+  });
+
+  it("orders ranked timestamp ties before type fallback, including mixed types and rank 0", () => {
+    // All three share identical createdAt: Sell 5 (rank 0), Buy 10@100 (rank 1), Buy 10@200 (rank 2).
+    const allTiedNewestFirst = [
+      withLedgerSequence(recorded(trade("BUY", "2025-08-01", 10, 200), 5), 2),
+      withLedgerSequence(recorded(trade("BUY", "2025-08-01", 10, 100), 5), 1),
+      withLedgerSequence(recorded(trade("SELL", "2025-08-01", 5, 150), 5), 0),
+    ];
+    expect(costOf(allTiedNewestFirst)).toEqual({ shares: 15, cost: 2500 });
+
+    // Mixed-type timestamp tie when shares are already held:
+    // SELL recorded before BUY at identical createdAt closes the earlier lot first.
+    const sellThenBuy = [
+      withLedgerSequence(recorded(buy, 1), 2),
+      withLedgerSequence(recorded(sell, 1), 1),
+      withLedgerSequence(recorded(opening, 0), 0),
+    ];
+    expect(costOf(sellThenBuy)).toEqual({ shares: 10, cost: 1500 });
+
+    // Reverse recorded sequence (BUY before SELL at identical createdAt) blends average cost first.
+    const buyThenSell = [
+      withLedgerSequence(recorded(sell, 1), 2),
+      withLedgerSequence(recorded(buy, 1), 1),
+      withLedgerSequence(recorded(opening, 0), 0),
+    ];
+    expect(costOf(buyThenSell)).toEqual({ shares: 10, cost: 1250 });
+  });
+
+  it("preserves legacy type fallback and stable order for unranked rows", () => {
+    const unrankedSell = recorded(sell, 1);
+    const unrankedDividend = recorded(trade("DIVIDEND", "2024-06-01", 10, 1), 1);
+    const unrankedBuy = recorded(buy, 1);
+    const sorted = sortLedger([unrankedSell, unrankedDividend, unrankedBuy]);
+    expect(sorted.map((entry) => entry.type)).toEqual([
+      "BUY",
+      "DIVIDEND",
+      "SELL",
+    ]);
+
+    // Unranked rows with identical date/createdAt/type preserve input order (no Prisma reversal).
+    const first = { ...recorded(trade("BUY", "2025-08-01", 1, 100), 1), fee: 1 };
+    const second = { ...recorded(trade("BUY", "2025-08-01", 1, 200), 1), fee: 2 };
+    expect(sortLedger([first, second]).map((entry) => entry.fee)).toEqual([1, 2]);
   });
 });
 

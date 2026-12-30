@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { computeChart, sliceChart } from '../chart';
-import type { LedgerEntry, PricePoint } from '../types';
+import { withLedgerSequence, type LedgerEntry, type PricePoint } from '../types';
 
 describe('Portfolio Utils', () => {
   describe('single symbol', () => {
@@ -245,6 +245,21 @@ describe('Portfolio Utils', () => {
           new Map([['A', [price('2024-01-01', 100)]]]),
         );
         expect(chart[0]).toMatchObject({ value: 600, cost: 600 });
+      });
+
+      it('preserves ascending ledger sequence on timestamp-tied same-day trades arriving newest first', () => {
+        const sellTime = new Date('2025-08-01T10:00:00.000Z');
+        const buyTime = new Date('2025-08-01T11:00:00.000Z');
+        const newestFirst: LedgerEntry[] = [
+          withLedgerSequence({ ...buy('A', '2025-08-01', 10, 200), createdAt: buyTime }, 3),
+          withLedgerSequence({ ...buy('A', '2025-08-01', 10, 100), createdAt: buyTime }, 2),
+          withLedgerSequence({ ...sell('A', '2025-08-01', 5, 150), createdAt: sellTime }, 1),
+        ];
+        const chart = computeChart(
+          newestFirst,
+          new Map([['A', [price('2025-08-01', 200)]]]),
+        );
+        expect(chart[0]).toMatchObject({ value: 3000, cost: 2500 });
       });
 
       it('returns no points without a purchase or prices', () => {

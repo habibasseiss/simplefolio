@@ -1,5 +1,5 @@
 import type { RateOf } from "@/domain/money";
-import type { LedgerEntry } from "./types";
+import { LEDGER_SEQUENCE, type LedgerEntry } from "./types";
 
 /** Holdings smaller than this are floating-point residue, not a position. */
 export const ZERO_POSITION_EPSILON = 0.000001;
@@ -47,16 +47,32 @@ export function applyTrade(
 const TIE_ORDER = { BUY: 0, DIVIDEND: 1, SELL: 2 } as const;
 
 /**
+ * Breaks identical `(date, createdAt)` ties using the ascending recorded-order
+ * rank when present. Unranked entries return 0 so callers without a rank fall
+ * back to `TIE_ORDER` and stable input order.
+ */
+function compareLedgerSequence(a: LedgerEntry, b: LedgerEntry): number {
+  const rankA = a[LEDGER_SEQUENCE];
+  const rankB = b[LEDGER_SEQUENCE];
+  if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+  if (rankA !== undefined) return -1;
+  if (rankB !== undefined) return 1;
+  return 0;
+}
+
+/**
  * Oldest first. Trades carry no time of day, so same-day trades keep the order
- * in which they were recorded, which affects average cost and taxable gains.
- * The exception is a sale larger than the shares held: that day's purchases
- * must have come first.
+ * in which they were recorded (by `createdAt`, then ascending `LEDGER_SEQUENCE`
+ * when present, falling back to `TIE_ORDER` for unranked rows), which affects
+ * average cost and taxable gains. The exception is a sale larger than the
+ * shares held: that day's purchases must have come first.
  */
 export function sortLedger<T extends LedgerEntry>(entries: readonly T[]): T[] {
   const pending = [...entries].sort(
     (a, b) =>
       a.date.getTime() - b.date.getTime() ||
       (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
+      compareLedgerSequence(a, b) ||
       TIE_ORDER[a.type] - TIE_ORDER[b.type],
   );
   const held = new Map<string, number>();

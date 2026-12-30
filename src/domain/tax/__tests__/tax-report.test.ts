@@ -1,4 +1,4 @@
-import type { LedgerEntry } from "@/domain/portfolio/types";
+import { withLedgerSequence, type LedgerEntry } from "@/domain/portfolio/types";
 import { describe, expect, it } from "vitest";
 import { buildTaxReport, type PtaxQuote } from "../tax-report";
 
@@ -543,5 +543,68 @@ describe("buildTaxReport", () => {
 
     expect(salesIn(year)).toBe(1);
     expect(salesIn(year === Number(date.slice(0, 4)) ? year + 1 : year - 1)).toBe(0);
+  });
+
+  it("uses ascending ledger sequence on timestamp-tied same-day trades for cost basis and taxable gain", () => {
+    const day = new Date("2025-08-01T00:00:00.000Z");
+    const sellTime = new Date("2025-08-01T10:00:00.000Z");
+    const tiedBuyTime = new Date("2025-08-01T11:00:00.000Z");
+
+    // Newest-first input matching D1 findTransactions:
+    // Recorded order: Sell 5 (seq 1), Buy 10@100 (seq 2), Buy 10@200 (seq 3).
+    // Buy 10@100 covers the sale (released cost = 2500 BRL, proceeds = 3750 BRL => +1250 BRL gain).
+    const reproResult = report(
+      withLedgerSequence(
+        entry({ type: "BUY", date: day, createdAt: tiedBuyTime, quantity: 10, unitPrice: 200 }),
+        3,
+      ),
+      withLedgerSequence(
+        entry({ type: "BUY", date: day, createdAt: tiedBuyTime, quantity: 10, unitPrice: 100 }),
+        2,
+      ),
+      withLedgerSequence(
+        entry({ type: "SELL", date: day, createdAt: sellTime, quantity: 5, unitPrice: 150 }),
+        1,
+      ),
+    );
+    expect(reproResult.assets[0]).toMatchObject({
+      quantity: 15,
+      totalCostBrl: 12500,
+    });
+    expect(reproResult.capitalGains[0]).toMatchObject({
+      saleValueBrl: 3750,
+      costBrl: 2500,
+      gainLossBrl: 1250,
+    });
+    expect(reproResult.totals.taxOwedBrl).toBeCloseTo(187.5, 6);
+
+    // Mixed-type timestamp tie when shares are already held:
+    // Day 1 Buy 10@100 (seq 1); Day 2 identical createdAt: Sell 10@150 (seq 2), Buy 10@150 (seq 3).
+    const mixDay1 = new Date("2025-07-01T00:00:00.000Z");
+    const mixDay2 = new Date("2025-08-06T00:00:00.000Z");
+    const mixTieTime = new Date("2025-08-06T12:00:00.000Z");
+    const mixResult = report(
+      withLedgerSequence(
+        entry({ type: "BUY", date: mixDay2, createdAt: mixTieTime, quantity: 10, unitPrice: 150 }),
+        3,
+      ),
+      withLedgerSequence(
+        entry({ type: "SELL", date: mixDay2, createdAt: mixTieTime, quantity: 10, unitPrice: 150 }),
+        2,
+      ),
+      withLedgerSequence(
+        entry({ type: "BUY", date: mixDay1, createdAt: mixDay1, quantity: 10, unitPrice: 100 }),
+        1,
+      ),
+    );
+    expect(mixResult.assets[0]).toMatchObject({
+      quantity: 10,
+      totalCostBrl: 7500,
+    });
+    expect(mixResult.capitalGains[0]).toMatchObject({
+      saleValueBrl: 7500,
+      costBrl: 5000,
+      gainLossBrl: 2500,
+    });
   });
 });
