@@ -2,7 +2,10 @@
  * The first-sync comparison on synthetic data: both real releases, a throwaway
  * PostgreSQL and D1, and recorded provider data. No provider is contacted.
  */
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -13,9 +16,19 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { runFirstSyncCli } from "../../scripts/first-sync/compare";
+import {
+  isCheckoutModified,
+  runFirstSyncCli,
+} from "../../scripts/first-sync/compare";
+import {
+  compareAdded,
+  compareFigures,
+  financialSummary,
+  ledgerChanges,
+} from "../../scripts/first-sync/diff";
 import { runRecordCli, type Fetchers } from "../../scripts/first-sync/record";
 import { exportSnapshot, writeExport } from "../../scripts/migration/export-pg";
+import type { Dataset } from "../../scripts/migration/shared";
 import { createLegacyPg, insertRow } from "../parity/pg-source";
 
 const root = mkdtempSync(join(tmpdir(), "simplefolio-first-sync-test-"));
@@ -52,7 +65,7 @@ const fetchers: Fetchers = {
     })),
   fetchPtaxRates: async (_currency, from) => {
     const rates = new Map<string, { buy: number; sell: number }>();
-    for (let time = +from; time <= +day("2024-08-15"); time += 86_400_000) {
+    for (let time = +from; time <= +day("2025-01-15"); time += 86_400_000) {
       rates.set(new Date(time).toISOString().slice(0, 10), { buy: 5, sell: 5.1 });
     }
     return rates;
@@ -97,6 +110,8 @@ async function seed() {
   }
   await tx(OLDER_PAIR, "DIVIDEND", "2024-07-01", 110, 1);
   await tx(OLDER_PAIR, "BUY", "2024-07-01", 11, 10, true);
+  // Traded in 2024, settled and therefore taxed in 2025.
+  await tx(LATEST_PAIR, "SELL", "2024-12-31", 10, 12);
   writeExport(exported, await exportSnapshot(pg));
   await pg.close();
 }
@@ -156,12 +171,22 @@ describe("first sync comparison", () => {
     const figures = report.differences.positionsAndIncome.map(
       (d: { figure: string }) => d.figure,
     );
-    expect(figures).toContain("Broker (USD) | ZZLATEST | shares");
-    expect(figures).toContain("Broker (USD) | ZZOLDER | 2024 | gross dividends");
+    expect(figures).toContain("Broker (USD, acc) | ZZLATEST | shares");
+    expect(figures).toContain(
+      "Broker (USD, acc) | ZZOLDER | 2024 | gross dividends",
+    );
     expect(figures.some((f: string) => f.includes(ORDINARY))).toBe(false);
     expect(
       report.differences.taxReport.map((d: { figure: string }) => d.figure),
     ).toContain("2024 | totals | dividendsGrossBrl");
+    // The sale settles in 2025, so that year is compared too.
+    expect(
+      report.differences.taxReport.map((d: { figure: string }) => d.figure),
+    ).toContain("2025 | asset ZZLATEST | totalCostBrl");
+    expect(report).toMatchObject({
+      newCheckoutModified: expect.any(Boolean),
+      tieOrderSha256: null,
+    });
 
     // Owner-only files, temporary copies removed, nothing private printed.
     expect(readdirSync(out).sort()).toEqual(["report.json", "report.md"]);
@@ -195,6 +220,21 @@ describe("first sync comparison", () => {
     },
   );
 
+  it("hashes the tie order the new release was given", async () => {
+    const file = join(exported, "tie-order.json");
+    writeFileSync(file, '{"schemaVersion":1,"groups":[]}\n');
+    try {
+      const out = join(root, "run-ties");
+      expect(await compare(out)).toBe(1);
+      const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+      expect(report.tieOrderSha256).toBe(
+        createHash("sha256").update(readFileSync(file)).digest("hex"),
+      );
+    } finally {
+      rmSync(file);
+    }
+  });
+
   it("refuses an altered export and a missing tax rate", async () => {
     expect(
       await runFirstSyncCli(["--from", exported, "--provider", provider, "--out", join(root, "no-tax")]),
@@ -204,5 +244,103 @@ describe("first sync comparison", () => {
     writeFileSync(file, original.replace('"quantity": 100', '"quantity": 101'));
     expect(await compare(join(root, "altered"))).toBe(2);
     writeFileSync(file, original);
+  });
+});
+
+describe("first sync command line", () => {
+  // Vitest resolves `@/` by itself; the script runner does not.
+  it("loads outside the test runner", () => {
+    const run = spawnSync(
+      "npm",
+      ["run", "--silent", "first-sync:compare"],
+      { encoding: "utf8" },
+    );
+    expect(run.stderr).toContain("Pass --from");
+    expect(run.status).toBe(2);
+  });
+});
+
+describe("checkout cleanliness", () => {
+  it.each([
+    ["package-lock.json", true],
+    ["wrangler.jsonc", true],
+    ["untracked.ts", true],
+    ["private/report.md", false],
+  ])("after writing %s, reports modified: %s", (path, modified) => {
+    const repo = mkdtempSync(join(root, "repo-"));
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+        { cwd: repo, stdio: "ignore" },
+      );
+    git("init");
+    writeFileSync(join(repo, ".gitignore"), "/private/\n");
+    writeFileSync(join(repo, "package-lock.json"), "{}\n");
+    writeFileSync(join(repo, "wrangler.jsonc"), "{}\n");
+    git("add", ".");
+    git("commit", "-m", "base");
+    // A user setting must not hide untracked files.
+    git("config", "status.showUntrackedFiles", "no");
+    expect(isCheckoutModified(repo)).toBe(false);
+    mkdirSync(join(repo, "private"), { recursive: true });
+    writeFileSync(join(repo, path), "changed\n");
+    expect(isCheckoutModified(repo)).toBe(modified);
+  });
+});
+
+describe("accounts that share a name", () => {
+  const stamp = Date.parse("2024-06-03");
+  const account = (id: string) => ({ id, name: "Broker", currency: "USD" });
+  const row = (id: string, accountId: string) => ({
+    id,
+    accountId,
+    symbol: "VT",
+    type: "DIVIDEND",
+    isDrip: false,
+    date: stamp,
+    createdAt: stamp,
+    instrumentType: "EQUITY",
+    instrumentProvider: "YAHOO",
+    quantity: 10,
+    unitPrice: 1,
+    fee: 0,
+    nraTax: 0,
+  });
+  const dataset = (transactions: ReturnType<typeof row>[]) =>
+    ({
+      accounts: [account("acc-a"), account("acc-b")],
+      transactions,
+    }) as unknown as Dataset;
+
+  it("keeps their added rows and income apart", () => {
+    const before = dataset([]);
+    const legacy = dataset([row("1", "acc-a")]);
+    const next = dataset([row("2", "acc-b")]);
+    const rows = compareAdded(
+      ledgerChanges(before, legacy).added,
+      ledgerChanges(before, next).added,
+    );
+    expect(rows.onlyLegacy).toMatchObject([{ accountId: "acc-a" }]);
+    expect(rows.onlyNew).toMatchObject([{ accountId: "acc-b" }]);
+    expect(rows.different).toEqual([]);
+    expect(
+      compareFigures(financialSummary(legacy), financialSummary(next)).map(
+        (difference) => difference.figure,
+      ),
+    ).toEqual([
+      "Broker (USD, acc-a) | VT | 2024 | gross dividends",
+      "Broker (USD, acc-a) | VT | 2024 | tax withheld",
+      "Broker (USD, acc-b) | VT | 2024 | gross dividends",
+      "Broker (USD, acc-b) | VT | 2024 | tax withheld",
+    ]);
+  });
+
+  it("names the account of a changed row", () => {
+    const before = dataset([row("1", "acc-b")]);
+    const after = dataset([{ ...row("1", "acc-b"), quantity: 11 }]);
+    expect(ledgerChanges(before, after).changed).toMatchObject([
+      { accountId: "acc-b" },
+    ]);
   });
 });

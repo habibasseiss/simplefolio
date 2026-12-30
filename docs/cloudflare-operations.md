@@ -588,7 +588,7 @@ to the reopened app, not only the restore command.
 - [ ] The deployed sync Worker's own binding, secret and cron, on Cloudflare.
 - [ ] First dividend sync after cutover: run the comparison of section 12 on a
       rehearsal export, and have the owner review every item. It is run again,
-      and reviewed again, on the cutover export (section 11, step 6).
+      and reviewed again, on the cutover export (section 11, step 4).
 - [ ] Every "pending" drill above.
 
 Enabling a schedule is a deliberate change: add the cron to that environment
@@ -610,19 +610,21 @@ the Worker version IDs, every verification result, the comparison approval and
 the write boundary (step 10). Keep the current agent `SIMPLEFOLIO_URL` and the
 old routing in it: rollback needs them.
 
-**Until step 10, any failed check means rollback A** (section 8): the old app
-and its database are untouched. Before step 8 nothing new is serving, so that is
-restarting the old app and exactly one cron.
+**Until step 10, any failed check or rejected review item means rollback A**
+(section 8): the old app and its database are untouched. Before step 8 nothing
+new is serving, so that is restarting the old app and exactly one cron.
 
 1. **Freeze the old app.** Stop its scheduler and the app, and wait for a sync
    in progress to finish; no other writer may remain. PostgreSQL stays up.
 
    The plan names the NAS compose file `../simplefolio_docker/compose.yaml`
-   (relative to the source checkout on the NAS). It is not in this repository,
-   so the service names `app`, `cron` and `db` and the database `simplefolio`
-   below are assumptions. Confirm them first, and replace them where they
-   differ. Both commands print names only; never paste the output of a plain
-   `config`, which includes secrets.
+   (relative to the source checkout on the NAS). It is not in this repository.
+   The copy beside the development checkout defines the services `app`, `cron`,
+   `db` and `api_tesouro_direto`; only those names were read. The database name
+   `simplefolio` below is an assumption. Confirm both on the NAS first, and
+   replace what differs. `api_tesouro_direto` is left running for rollback A;
+   confirm that it does not write to `db`. Both commands print names only;
+   never paste the output of a plain `config`, which includes secrets.
 
    ```bash
    export COMPOSE=/absolute/path/to/simplefolio_docker/compose.yaml
@@ -670,7 +672,13 @@ restarting the old app and exactly one cron.
    The manifests hold the row count and checksum of all six tables. No output
    from `cmp` other than the confirmation means they are equal.
 
-4. **Prepare** the blank database.
+4. **Compare the first sync** on this export, with its tie order (section 12),
+   and get the owner's review of the whole report. Record provider data now,
+   into a new file. Do not continue without the approval: nothing has been
+   written to production D1 yet, so a rejection only restarts the old app
+   (rollback A), and the same blank database serves the next attempt.
+
+5. **Prepare** the blank database, only after that approval.
 
    ```bash
    export CLOUDFLARE_ACCOUNT_ID=<account id>
@@ -678,7 +686,7 @@ restarting the old app and exactly one cron.
    npm run migration:prepare -- --target remote --env production --database-id <uuid> --confirm-inactive
    ```
 
-5. **Import and verify.** Verification must list every table as verified and
+6. **Import and verify.** Verification must list every table as verified and
    report `foreign_key_check empty, quick_check ok`.
 
    ```bash
@@ -686,14 +694,14 @@ restarting the old app and exactly one cron.
    npm run migration:verify -- --target remote --env production --database-id <uuid> --from private/cutover
    ```
 
-   If step 4 or 5 fails, stop. Do not retry into a partial database. Keep the
+   If step 5 or 6 fails, stop. Do not retry into a partial database. Keep the
    failed one for diagnosis, create `simplefolio-production-<suffix>`, commit
    **both its name (`database_name`) and its UUID (`database_id`)** in
-   `env.production` of `wrangler.jsonc`, and start again at step 4 with the new
-   UUID. A changed UUID under the old name is refused at deploy time.
-
-6. **Compare the first sync** on this export (section 12), and get the owner's
-   review of the whole report. Do not continue without it.
+   `env.production` of `wrangler.jsonc`, and continue from that commit. It is a
+   new release, so the approval is void: repeat step 4 on the same export and
+   recording with a new `--out`, have the owner approve that report, then run
+   step 5 with the new UUID. A changed UUID under the old name is refused at
+   deploy time.
 
 7. **Publish Tesouro** to the production bucket (section 2, "First Tesouro
    publication", with `--env production`). Do not run the plain deploy that
@@ -730,7 +738,7 @@ restarting the old app and exactly one cron.
     ```
 
     Schedules stay disabled until their own gates pass. Unfreezing also enables
-    manual syncs and dividend imports in the browser, which is why step 6 comes
+    manual syncs and dividend imports in the browser, which is why step 4 comes
     first. Delete `private/cutover` and the comparison directory once
     reconciled; keep the report's hash and the approval.
 
@@ -761,21 +769,26 @@ database and calls no provider.
   `wrangler.jsonc`. Pass that value as `--nra-tax` (or `none` if unset).
 - A clean checkout of the release being deployed, after `npm ci`, on an
   owner-controlled encrypted disk. The report header must say
-  `newCheckoutModified: false` and name that release as `newCommit`.
+  `newCheckoutModified: false` and name that release as `newCommit`. Any
+  modified or untracked file counts, including `package-lock.json` and
+  `wrangler.jsonc`; ignored files such as `private/` do not.
 
 **1. Record provider data.** This step, and only this one, calls Yahoo and
 PTAX, sending the export's symbols, currencies and date ranges from your
-machine. Record shortly before the cutover.
+machine. It reads the export it will be compared with, so record after that
+export: during cutover, after section 11, step 3. **Never reuse the rehearsal
+recording**, or that of an earlier export. The commands below show the cutover
+paths; a rehearsal uses its own export, recording and output paths.
 
 ```bash
-npm run first-sync:record -- --from private/cutover --out private/first-sync/provider.json
+npm run first-sync:record -- --from private/cutover --out private/first-sync/cutover-provider.json
 ```
 
 **2. Compare.** `--out` must be a new or empty directory under `private/`.
 
 ```bash
 npm run first-sync:compare -- --from private/cutover \
-  --provider private/first-sync/provider.json \
+  --provider private/first-sync/cutover-provider.json \
   --nra-tax 0.3 --out private/first-sync/run-1
 echo "exit $?"
 ```
@@ -797,7 +810,9 @@ reads, in full:
   **backdated** (dated on or before a dividend already on record for that
   account and symbol);
 - every **held** payout and warning;
-- every existing row that was **changed** or removed;
+- every existing row that was **changed** or removed (accounts may share a
+  name; `accountId` tells them apart, while held payouts and warnings are
+  reported per symbol);
 - every **difference**: rows only one release adds, payouts with different
   amounts, positions, cost basis and income per year, the Brazilian tax report
   per year, and stored prices and rates.
@@ -808,13 +823,13 @@ release adds a same-day payout the old one never saved (changing past income
 and tax), and holds a later payout where it cannot tell which DRIP belongs to
 which dividend.
 
-**4. Gate.** Record in the release record: the report's SHA-256, the export
-manifest and recording hashes from its header, the owner's name, the date and
-the decision per item. **Without that approval, do not unfreeze, do not press
+**4. Gate.** Record in the release record: the report's SHA-256; `newCommit`
+and the export manifest, tie order (`null` without ties) and recording hashes
+from its header; the owner's name, the date and the decision per item. **Without that approval, do not unfreeze, do not press
 any sync or dividend import button, and do not enable a schedule.** If an item
 is rejected, stay on the old app (rollback A). Correct the ledger there, or fix
-the code, then export and compare again. Any new export, recording or release
-voids the earlier approval.
+the code, then export, record and compare again. Any new export, tie order,
+recording or release voids the earlier approval.
 
 A nonzero `missingRates` count means a tax report left conversions out, the
 same way for both releases perhaps, so no difference shows it. Record again or

@@ -382,3 +382,51 @@ describe.each(ORDERS)("a later ex-date half recorded, rows %s", (order) => {
     expect((await stored()).filter((tx) => tx.isDrip)).toHaveLength(4);
   });
 });
+
+describe.each(ORDERS)("a moved date shared by two ex-dates, rows %s", (order) => {
+  it("holds the scheduled import until June's payout is recorded", async () => {
+    const { dividend, drip } = await setup();
+    const payouts = [
+      pay("2024-05-30"),
+      pay("2024-06-01"),
+      pay("2024-06-01", 0.5),
+    ];
+    feed(...payouts);
+    expect(await importAllDividends(USER)).toMatchObject({ inserted: 3 });
+    for (const row of await stored()) {
+      if (+row.date === +day("2024-01-01")) continue;
+      const june = +row.date === +day("2024-06-01");
+      // June's $0.50 payout goes; its DRIPs are recreated in a chosen order.
+      if (june && (row.type === "BUY" || row.unitPrice === 0.5)) {
+        await deleteTransaction(row.id);
+      } else {
+        await updateTransaction(row.id, { date: day("2024-06-08") });
+      }
+    }
+    for (const row of inOrder(order, [
+      {
+        ...drip("2024-06-08"),
+        quantity: 11,
+        notes: "DRIP auto-buy. Ex-date: 2024-06-01",
+      },
+      { ...drip("2024-06-08"), quantity: 5.1, notes: "broker" },
+    ])) {
+      await createTransactions([row]);
+    }
+    feed(...payouts, pay("2024-07-01"));
+
+    const before = await unchanged();
+    const held = await importAllDividends(USER);
+    expect(held.inserted).toBe(0);
+    expect(held.errors[0].error).toContain("Ambiguous");
+    expect(await unchanged()).toEqual(before);
+
+    await createTransactions([
+      { ...dividend("2024-06-01"), quantity: 110, unitPrice: 0.5 },
+    ]);
+    const recovered = await importAllDividends(USER);
+    expect(recovered.errors).toEqual([]);
+    expect(recovered.inserted).toBe(1);
+    expect((await on("2024-07-01", "DIVIDEND"))[0].quantity).toBeCloseTo(126.1);
+  });
+});

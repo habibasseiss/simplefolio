@@ -44,7 +44,12 @@ import {
   type Row,
 } from "../migration/shared";
 import { openD1 } from "../migration/target";
-import { loadExport, loadTieOrder, transform } from "../migration/transform";
+import {
+  loadExport,
+  loadTieOrder,
+  TIE_ORDER_FILENAME,
+  transform,
+} from "../migration/transform";
 import { verifyTarget } from "../migration/verify";
 import { applyMigrations } from "../migration/wrangler";
 import {
@@ -387,13 +392,30 @@ export async function compareFirstSync({
   }
   assertCovers(recording, requiredData(dataset));
   const userId = String(dataset.users[0].id);
+  const jiti = createJiti(import.meta.url, {
+    alias: { "@": join(REPO_ROOT, "src") },
+  });
+  const { estimateSettlementDate } = await jiti.import<
+    typeof import("../../src/domain/tax/settlement")
+  >("@/domain/tax/settlement");
   const dates = [
     ...dataset.transactions.map((row) => row.date as number),
     ...Object.values(recording.dividends).flatMap((list) =>
       list.map((item) => Date.parse(item.exDate)),
     ),
+    // A sale is taxed in the year it settles, which can follow its trade.
+    ...dataset.transactions
+      .filter((row) => row.type === "SELL")
+      .map((row) =>
+        estimateSettlementDate(
+          String(row.symbol),
+          new Date(row.date as number),
+        ).getTime(),
+      ),
   ];
-  const first = new Date(Math.min(...dataset.transactions.map((row) => row.date as number)));
+  const first = new Date(
+    Math.min(...dataset.transactions.map((row) => row.date as number)),
+  );
   const last = new Date(Math.max(...dates));
   const years = dataset.transactions.length
     ? Array.from(
@@ -560,8 +582,16 @@ function parseArgs(argv: readonly string[]) {
   };
 }
 
-function git(...args: string[]): string {
-  return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+}
+
+/**
+ * Any change or untracked file, wherever it is: dependencies and configuration
+ * decide the result too. Ignored files, such as `private/`, do not count.
+ */
+export function isCheckoutModified(repoRoot: string): boolean {
+  return git(repoRoot, "status", "--porcelain", "--untracked-files=normal") !== "";
 }
 
 export async function runFirstSyncCli(argv: readonly string[]): Promise<number> {
@@ -574,17 +604,16 @@ export async function runFirstSyncCli(argv: readonly string[]): Promise<number> 
     }
     let pinned: string;
     try {
-      pinned = git("rev-parse", `${LEGACY_REF}^{commit}`);
+      pinned = git(REPO_ROOT, "rev-parse", `${LEGACY_REF}^{commit}`);
     } catch {
       throw new MigrationError(`Fetch the git tag ${LEGACY_REF} first.`, 2);
     }
     if (pinned !== LEGACY_COMMIT) {
       throw new MigrationError(`The git tag ${LEGACY_REF} has moved.`, 2);
     }
-    const dataset = transform(
-      loadExport(args.from),
-      loadTieOrder(args.from),
-    );
+    const tieOrder = loadTieOrder(args.from);
+    const dataset = transform(loadExport(args.from), tieOrder);
+    const tieOrderPath = join(args.from, TIE_ORDER_FILENAME);
     const recording = loadRecording(args.provider);
     mkdirSync(args.out, { recursive: true, mode: 0o700 });
     chmodSync(args.out, 0o700);
@@ -606,9 +635,10 @@ export async function runFirstSyncCli(argv: readonly string[]): Promise<number> 
     const header = {
       createdAt: new Date().toISOString(),
       legacyCommit: LEGACY_COMMIT,
-      newCommit: git("rev-parse", "HEAD"),
-      newCheckoutModified: git("status", "--porcelain", "--", "src", "scripts", "migrations") !== "",
+      newCommit: git(REPO_ROOT, "rev-parse", "HEAD"),
+      newCheckoutModified: isCheckoutModified(REPO_ROOT),
       exportManifestSha256: sha256(join(args.from, "manifest.json")),
+      tieOrderSha256: tieOrder === undefined ? null : sha256(tieOrderPath),
       providerRecordingSha256: sha256(args.provider),
       providerRecordedAt: recording.recordedAt,
       nraTax: args.nraTax,

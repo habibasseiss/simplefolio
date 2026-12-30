@@ -631,8 +631,12 @@ export function planDividendImportEvents({
           toIsoDate(tx.date) === movedTo &&
           (namedExDate(tx) ?? isoDate) === isoDate,
       );
+      // Another ex-date's dividend moved here already owns its own buy.
       const recorded = transactions.filter(
-        (tx) => tx.type === "DIVIDEND" && toIsoDate(tx.date) === movedTo,
+        (tx, idx) =>
+          tx.type === "DIVIDEND" &&
+          toIsoDate(tx.date) === movedTo &&
+          toIsoDate(claimedByIndex.get(idx)?.exDate ?? exDate) === isoDate,
       );
       return buys.length > recorded.length && buys.some((tx) => !namedExDate(tx));
     });

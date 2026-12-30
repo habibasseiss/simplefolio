@@ -30,6 +30,8 @@ const iso = (time: unknown) =>
 function describeRow(row: Row, accounts: Map<unknown, Row>) {
   return {
     id: row.id,
+    // Names are not unique: the ID is what tells accounts apart.
+    accountId: row.accountId,
     account: accounts.get(row.accountId)?.name,
     currency: accounts.get(row.accountId)?.currency,
     symbol: row.symbol,
@@ -48,6 +50,7 @@ const COMPARED = TABLE_SPECS.transactions.columns
 
 export interface Change {
   id: unknown;
+  accountId: unknown;
   account: unknown;
   symbol: unknown;
   type: unknown;
@@ -92,11 +95,11 @@ export function ledgerChanges(before: Dataset, after: Dataset) {
       ]),
     );
     if (Object.keys(fields).length > 0) {
-      const { id, account, symbol, type, isDrip, date } = describeRow(
+      const { id, accountId, account, symbol, type, isDrip, date } = describeRow(
         row,
         accounts,
       );
-      changed.push({ id, account, symbol, type, isDrip, date, fields });
+      changed.push({ id, accountId, account, symbol, type, isDrip, date, fields });
     }
   }
   const removed = before.transactions
@@ -116,9 +119,7 @@ export type Added = ReturnType<typeof ledgerChanges>["added"][number];
 
 /** Rows of the two releases that are one payout share this key. */
 const payoutKey = (row: Added) =>
-  [row.account, row.currency, row.symbol, row.type, row.isDrip, row.date].join(
-    "|",
-  );
+  [row.accountId, row.symbol, row.type, row.isDrip, row.date].join("|");
 
 const sameAmounts = (a: Added, b: Added) =>
   (["quantity", "unitPrice", "nraTax"] as const).every((name) =>
@@ -163,7 +164,7 @@ export function financialSummary(dataset: Dataset): Map<string, number> {
       createdAt: new Date(row.createdAt as number),
       account: { currency: String(account.currency) },
     })) as unknown as LedgerEntry[];
-    const label = `${account.name} (${account.currency})`;
+    const label = `${account.name} (${account.currency}, ${account.id})`;
     for (const [symbol, position] of buildPositions(entries, () => 1)) {
       put(`${label} | ${symbol} | shares`, position.shares);
       put(`${label} | ${symbol} | cost basis`, position.cost);

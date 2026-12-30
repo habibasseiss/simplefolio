@@ -417,3 +417,49 @@ describe.each(["oldest", "newest"])("DRIP ownership, %s row first", (order) => {
     expect(result.missingReinvestments).toMatchObject([{ covered: 0 }]);
   });
 });
+
+describe.each(["named", "unnamed"])(
+  "a moved date shared by two ex-dates, %s June DRIP first",
+  (first) => {
+    const claimed = (exDate: string) =>
+      cash("2024-06-08", {
+        importClaim: {
+          eventKey: buildDividendImportEventKey({
+            ...scope,
+            exDate: day(exDate),
+            amount: 1,
+          }),
+          provider: scope.provider,
+          accountId: scope.accountId,
+          symbol: scope.symbol,
+          exDate: day(exDate),
+        },
+      });
+    const named = (exDate: string, quantity: number) =>
+      drip("2024-06-08", {
+        quantity,
+        notes: `DRIP auto-buy. Ex-date: ${exDate}`,
+      });
+
+    it("holds instead of borrowing the other ex-date's dividend", () => {
+      const june = [named("2024-06-01", 11), drip("2024-06-08", { quantity: 5.1 })];
+      const plan = run(
+        [
+          held,
+          claimed("2024-05-30"),
+          named("2024-05-30", 10),
+          claimed("2024-06-01"),
+          ...(first === "named" ? june : june.reverse()),
+        ],
+        [
+          pay("2024-05-30"),
+          pay("2024-06-01"),
+          pay("2024-06-01", 0.5),
+          pay("2024-07-01"),
+        ],
+      );
+      expect(plan.events).toEqual([]);
+      expect(plan.ambiguousDates).toMatchObject([{ exDate: day("2024-06-01") }]);
+    });
+  },
+);
