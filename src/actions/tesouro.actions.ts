@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/actions/types";
 import { getCurrentUserId } from "@/data/user";
+import { maintenanceActionError } from "@/lib/maintenance";
 import {
   bondNameToTicker,
   createTesouroTransactionSchema,
@@ -16,6 +17,9 @@ export async function createTesouroTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = createTesouroTransactionSchema.safeParse(
     Object.fromEntries(formData),
   );
@@ -46,6 +50,9 @@ export async function updateTesouroTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = updateTesouroTransactionSchema.safeParse(
     Object.fromEntries(formData),
   );

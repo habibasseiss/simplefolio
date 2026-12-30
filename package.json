@@ -14,13 +14,16 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:d1": "vitest run --config vitest.d1.config.ts",
+    "test:workerd": "vitest run --config vitest.workerd.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "parity:capture": "jiti scripts/parity/capture.ts",
     "parity:compare": "jiti scripts/parity/compare.ts",
-    "cf:build": "opennextjs-cloudflare build",
+    "cf:build": "jiti scripts/cf-build-guard.ts",
+    "cf:build:verify": "jiti scripts/cf-build-guard.ts --verify-only",
     "preview": "opennextjs-cloudflare preview",
-    "cf:typegen": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types --env-interface CloudflareEnv --include-main-module=false cloudflare-env.d.ts",
-    "smoke:providers": "jiti tests/smoke/providers.ts"
+    "cf:typegen": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types --env-interface CloudflareEnv --include-main-module=false --strict-vars=false cloudflare-env.d.ts",
+    "smoke:providers": "jiti tests/smoke/providers.ts",
+    "smoke:access": "jiti tests/smoke/access.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.21.2",

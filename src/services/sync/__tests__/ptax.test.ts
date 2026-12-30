@@ -176,4 +176,23 @@ describe("getPtaxSnapshot", () => {
     vi.mocked(findPtaxRate).mockRejectedValue(new Error("db"));
     expect(await getPtaxSnapshot("USD", day(HOLIDAY))).toBeNull();
   });
+
+  it("logs only safe allowlisted diagnostics without leaking raw Drizzle errors or params", async () => {
+    const drizzleErr = Object.assign(
+      new Error("Failed query: SELECT * FROM fx_rate_history params: secret-val-999"),
+      { code: "D1_ERROR", params: ["secret-val-999"] },
+    );
+    vi.mocked(findPtaxRate).mockRejectedValueOnce(drizzleErr);
+
+    expect(await getPtaxSnapshot("USD", day(HOLIDAY))).toBeNull();
+    const calls = vi.mocked(console.error).mock.calls;
+    expect(calls.length).toBe(1);
+    for (const arg of calls[0] ?? []) {
+      expect(arg).not.toBeInstanceOf(Error);
+    }
+    const logged = (calls[0] ?? []).map(String).join(" ");
+    expect(logged).not.toContain("secret-val-999");
+    expect(logged).not.toContain("SELECT * FROM");
+    expect(logged).toContain("D1_ERROR");
+  });
 });

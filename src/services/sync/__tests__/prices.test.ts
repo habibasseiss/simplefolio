@@ -127,4 +127,25 @@ describe("syncPrices", () => {
       delete PRICE_PROVIDERS.TESOURO.getFreshnessWarning;
     }
   });
+
+  it("logs only safe allowlisted diagnostics on price sync failure without leaking raw Drizzle errors or symbols", async () => {
+    vi.mocked(findTradedInstruments).mockResolvedValue([traded("SECRET_SYM")]);
+    const drizzleErr = Object.assign(
+      new Error("Failed query: INSERT INTO price_history VALUES (?, ?)\nparams: SECRET_SYM,42.5"),
+      { code: "SQLITE_BUSY", params: ["SECRET_SYM", 42.5] },
+    );
+    yahooFetch.mockRejectedValueOnce(drizzleErr);
+
+    expect(await syncPrices("u")).toEqual({ synced: 0, errors: ["SECRET_SYM"] });
+    const calls = vi.mocked(console.error).mock.calls;
+    expect(calls.length).toBe(1);
+    for (const arg of calls[0] ?? []) {
+      expect(arg).not.toBeInstanceOf(Error);
+    }
+    const logged = (calls[0] ?? []).map(String).join(" ");
+    expect(logged).not.toContain("SECRET_SYM");
+    expect(logged).not.toContain("42.5");
+    expect(logged).not.toContain("INSERT INTO");
+    expect(logged).toContain("SQLITE_BUSY");
+  });
 });

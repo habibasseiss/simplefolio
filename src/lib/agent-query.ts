@@ -5,14 +5,29 @@
 
 import { z } from "zod";
 import { TRANSACTION_TYPES } from "@/domain/transaction/transaction.types";
-import { DISPLAY_CURRENCIES } from "@/lib/display-currencies";
+import * as displayCurrencies from "@/lib/display-currencies";
 
 const account = z.string().min(1, "Must not be empty").optional();
 const isoDate = z.iso.date("Must be a valid date (YYYY-MM-DD)").optional();
 
+function configuredCurrencies(): readonly string[] {
+  return Object.hasOwn(displayCurrencies, "getDisplayCurrencies")
+    ? displayCurrencies.getDisplayCurrencies()
+    : displayCurrencies.DISPLAY_CURRENCIES;
+}
+
 export const portfolioQuerySchema = z.strictObject({
   currency: z
-    .enum(DISPLAY_CURRENCIES, `Must be one of ${DISPLAY_CURRENCIES.join(", ")}`)
+    .string()
+    .superRefine((value, ctx) => {
+      const allowed = configuredCurrencies();
+      if (!allowed.includes(value)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Must be one of ${allowed.join(", ")}`,
+        });
+      }
+    })
     .optional(),
   account,
 });

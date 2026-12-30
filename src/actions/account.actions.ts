@@ -11,6 +11,7 @@ import {
   updateAccount,
 } from "@/data/accounts";
 import { getCurrentUserId } from "@/data/user";
+import { maintenanceActionError } from "@/lib/maintenance";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -18,6 +19,9 @@ export async function createAccountAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = createAccountSchema.safeParse(
     Object.fromEntries(formData),
   );
@@ -37,6 +41,9 @@ export async function updateAccountAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = updateAccountSchema.safeParse(
     Object.fromEntries(formData),
   );
@@ -53,6 +60,9 @@ export async function updateAccountAction(
 }
 
 export async function deleteAccountAction(id: string): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const userId = getCurrentUserId();
   await deleteAccount(id, userId);
 

@@ -31,5 +31,16 @@
       "binding": "TESOURO_BUCKET",
       "bucket_name": "simplefolio-tesouro"
     }
-  ]
+  ],
+  // Non-secret runtime configuration preserving existing app semantics.
+  // Secrets (`CRON_SECRET`) MUST be provisioned via `wrangler secret put CRON_SECRET`
+  // (never committed here). Access service token credentials stay only on the agent.
+  // Custom domain/routes remain unbound until Access policies are verified on staging;
+  // see `workers/sync/README.md`.
+  "vars": {
+    "CURRENCIES": "USD,BRL",
+    "NRA_TAX": "0.30",
+    "MAINTENANCE_MODE": "false",
+    "CRON_INTERNAL_ONLY": "true"
+  }
 }

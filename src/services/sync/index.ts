@@ -7,6 +7,11 @@ import {
   syncPtaxRates,
 } from "./ptax";
 
+import {
+  buildSafeSyncErrorLog,
+  sanitizeStepError,
+} from "./report";
+
 export type StepResult<T> = T | { error: string };
 
 export interface SyncReport {
@@ -15,6 +20,23 @@ export interface SyncReport {
   ptaxSync: StepResult<PtaxSyncResult>;
   ptaxBackfill: StepResult<FxBackfillResult>;
 }
+
+export {
+  analyzeSyncReport,
+  buildSafeSyncErrorLog,
+  sanitizeErrorDetail,
+  sanitizeStepError,
+  sanitizeSyncMessage,
+  SYNC_STEP_NAMES,
+  syncReportSchema,
+  type SafeSyncErrorCategory,
+  type SafeSyncErrorLog,
+  type SafeSyncLogContext,
+  type SyncReportCounts,
+  type SyncReportStatus,
+  type SyncReportSummary,
+  type SyncStepName,
+} from "./report";
 
 /**
  * Runs every sync step in turn; a failed step does not stop the later ones.
@@ -38,7 +60,10 @@ async function runStep<T>(
   try {
     return await step();
   } catch (error) {
-    console.error(`[sync] ${name} failed:`, error);
-    return { error: String(error) };
+    console.error(
+      "[sync]",
+      JSON.stringify(buildSafeSyncErrorLog("sync.step.failed", error, { step: name })),
+    );
+    return { error: sanitizeStepError(error) };
   }
 }

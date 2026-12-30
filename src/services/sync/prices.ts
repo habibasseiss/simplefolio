@@ -11,6 +11,7 @@ import { addDays } from "@/domain/dates";
 import { PROVIDER_IDS, type ProviderId } from "@/domain/instrument";
 import { PRICE_PROVIDERS } from "@/integrations/price-providers";
 import { mapWithConcurrency } from "@/lib/concurrency";
+import { buildSafeSyncErrorLog } from "./report";
 
 const MAX_PARALLEL_SYMBOLS = 4;
 /** The latest weekly price may have been stored before its week ended. */
@@ -47,7 +48,14 @@ export async function syncPrices(
         const stored = storedStates.get(instrumentProvider)?.get(symbol);
         return await syncInstrument(instrument, stored);
       } catch (error) {
-        console.error(`[sync] prices failed for ${symbol}:`, error);
+        console.error(
+          "[sync]",
+          JSON.stringify(
+            buildSafeSyncErrorLog("sync.prices.instrument_failed", error, {
+              provider: instrumentProvider,
+            }),
+          ),
+        );
         errors.push(symbol);
         return 0;
       }

@@ -17,6 +17,7 @@ import {
 } from "@/domain/transaction/fx-snapshots.types";
 import { fetchPtaxRates } from "@/integrations/ptax";
 import { mapWithConcurrency } from "@/lib/concurrency";
+import { buildSafeSyncErrorLog, sanitizeErrorDetail } from "./report";
 
 /** Covers weekends and the longest Brazilian bank holidays. */
 export const PTAX_LOOKBACK_DAYS = 7;
@@ -50,8 +51,13 @@ export async function syncPtaxRates(userId: string): Promise<PtaxSyncResult> {
       result.synced += await savePtaxRates(rates);
       result.skipped += missing.length - rates.length;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      result.errors.push(`${currency}: ${message}`);
+      console.error(
+        "[ptax]",
+        JSON.stringify(
+          buildSafeSyncErrorLog("sync.ptax.fetch_failed", error, { currency }),
+        ),
+      );
+      result.errors.push(`${currency}: ${sanitizeErrorDetail(error)}`);
     }
   }
   return result;
@@ -108,7 +114,12 @@ export async function getPtaxSnapshot(
     await savePtaxRates(rates);
     return toSnapshot(currency, rates[0]);
   } catch (error) {
-    console.error(`[ptax] snapshot failed for ${currency}:`, error);
+    console.error(
+      "[ptax]",
+      JSON.stringify(
+        buildSafeSyncErrorLog("ptax.snapshot.failed", error, { currency }),
+      ),
+    );
     return null;
   }
 }

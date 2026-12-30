@@ -11,8 +11,26 @@ requests with JSON.
 ## Get the data
 
 Resolve the deployed app URL in each new shell from the project root. An
-exported `SIMPLEFOLIO_URL` overrides the unquoted `SIMPLEFOLIO_URL=http://host:port`
-line in `.env`. Read only that key, without sourcing the file.
+exported `SIMPLEFOLIO_URL` overrides the unquoted `SIMPLEFOLIO_URL=https://host`
+(or local `http://host:port`) line in `.env`. Read only that key, without
+sourcing or printing the file.
+
+Cloudflare Access service token credentials (`CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET`) live **only** on the agent machine, never in
+Cloudflare Workers or git. Send them **only** to the trusted configured
+`https://` hostname:
+
+- Never send Access headers over `http://` or to `localhost`, `127.0.0.1`, or
+  `[::1]` (local development works without Access headers).
+- If `SIMPLEFOLIO_ACCESS_HOST` is set, send Access headers only when the
+  resolved `https://` hostname matches it exactly (case-insensitive).
+- **Never pass `-L`, `--location`, or `--location-trusted` to `curl`.** Never
+  follow redirects, so Access credentials cannot be forwarded to a login page
+  or another host.
+- Pass Access headers via `curl -K -` (stdin) rather than `-H` arguments so
+  secrets stay out of process listings, and never print or echo credentials.
+
+Define this helper once per shell:
 
 ```bash
 BASE="${SIMPLEFOLIO_URL:-}"
@@ -21,19 +39,97 @@ if [ -z "$BASE" ] && [ -r .env ]; then
 fi
 BASE="${BASE:-http://localhost:3005}"
 BASE="${BASE%/}"
+
+sf_curl() {
+  local req_path="$1"
+  shift
+  local scheme host port_stripped trusted_host
+  scheme="${BASE%%://*}"
+  host="${BASE#*://}"
+  host="${host%%/*}"
+  case "$host" in
+    *@*)
+      echo "Refusing URL with embedded userinfo: $BASE" >&2
+      return 1
+      ;;
+  esac
+  if [[ "$host" == \[*\]* ]]; then
+    port_stripped=$(printf '%s' "${host%%]*}]" | tr '[:upper:]' '[:lower:]')
+  else
+    port_stripped=$(printf '%s' "${host%%:*}" | tr '[:upper:]' '[:lower:]')
+  fi
+  trusted_host=$(printf '%s' "${SIMPLEFOLIO_ACCESS_HOST:-}" | tr '[:upper:]' '[:lower:]')
+
+  local send_access=0
+  if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] && [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+    case "$port_stripped" in
+      localhost|127.0.0.1|"[::1]"|"::1"|"") ;;
+      *)
+        if [ "$scheme" != "https" ]; then
+          echo "Refusing to send Access credentials over non-HTTPS URL: $BASE" >&2
+          return 1
+        fi
+        if [ -n "$trusted_host" ] && [ "$port_stripped" != "$trusted_host" ]; then
+          echo "Refusing to send Access credentials to untrusted host: $port_stripped" >&2
+          return 1
+        fi
+        send_access=1
+        ;;
+    esac
+  fi
+
+  local tmp http_code curl_rc
+  tmp=$(mktemp)
+  curl_rc=0
+  if [ "$send_access" -eq 1 ]; then
+    case "${CF_ACCESS_CLIENT_ID}${CF_ACCESS_CLIENT_SECRET}" in
+      *$'\n'*|*$'\r'*|*'"'*|*'\\'*)
+        rm -f "$tmp"
+        echo "Invalid characters in Access credential env vars" >&2
+        return 1
+        ;;
+    esac
+    http_code=$(
+      printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' \
+        "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" \
+      | curl -sS --max-redirs 0 -K - -o "$tmp" -w '%{http_code}' "$@" "$BASE$req_path"
+    ) || curl_rc=$?
+  else
+    http_code=$(curl -sS --max-redirs 0 -o "$tmp" -w '%{http_code}' "$@" "$BASE$req_path") || curl_rc=$?
+  fi
+
+  if [ "$curl_rc" -ne 0 ]; then
+    rm -f "$tmp"
+    return "$curl_rc"
+  fi
+
+  if [ "$http_code" -ge 300 ] && [ "$http_code" -lt 400 ]; then
+    rm -f "$tmp"
+    echo "Blocked by redirect (HTTP $http_code); credentials were not forwarded. Check Access token and SIMPLEFOLIO_URL." >&2
+    return 1
+  fi
+  if [ "$http_code" -eq 401 ] || [ "$http_code" -eq 403 ]; then
+    rm -f "$tmp"
+    echo "Access denied (HTTP $http_code). Check Access service token permissions for /api/agent/*." >&2
+    return 1
+  fi
+
+  cat "$tmp"
+  rm -f "$tmp"
+}
 ```
 
 Start with the overview. It answers most questions about holdings, allocation,
 profit, returns and yearly dividends:
 
 ```bash
-curl -sS "$BASE/api/agent/portfolio"
+sf_curl "/api/agent/portfolio"
 ```
 
 Request transactions only when the question needs them, and filter them:
 
 ```bash
-curl -sS -G "$BASE/api/agent/transactions" \
+sf_curl "/api/agent/transactions" -G \
   --data-urlencode "symbol=TESOURO_IPCA+_2029" -d "type=BUY,SELL" -d "from=2026-01-01"
 ```
 
@@ -44,7 +140,7 @@ For Brazilian income tax, or gains realized on sales in foreign accounts,
 request the tax report of one calendar year:
 
 ```bash
-curl -sS "$BASE/api/agent/tax-report?year=2025"
+sf_curl "/api/agent/tax-report?year=2025"
 ```
 
 | Endpoint | Filter | Value |

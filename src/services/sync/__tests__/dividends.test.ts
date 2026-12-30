@@ -380,4 +380,34 @@ describe("importAllDividends", () => {
     expect(fetchDividends).toHaveBeenCalledTimes(2);
     expect(findTransactions).toHaveBeenCalledOnce();
   });
+
+  it("logs only safe allowlisted diagnostics on dividend fetch/save errors without leaking Drizzle params or symbols", async () => {
+    const drizzleErr = Object.assign(
+      new Error("Failed query: INSERT INTO transactions VALUES (?, ?, ?)\nparams: acc-99,PRIV_SYM,777.77"),
+      { code: "SQLITE_CONSTRAINT", params: ["acc-99", "PRIV_SYM", 777.77] },
+    );
+    vi.mocked(findTransactions).mockResolvedValue([row({ symbol: "PRIV_SYM" })]);
+    vi.mocked(fetchDividends).mockRejectedValueOnce(drizzleErr);
+    expect((await importDividends("u", "PRIV_SYM")).error).toBe("Failed to fetch dividends");
+
+    vi.mocked(fetchDividends).mockResolvedValueOnce([
+      { exDate: day("2024-03-01"), amount: 1.5 },
+    ]);
+    vi.mocked(saveDividendEvent).mockRejectedValueOnce(drizzleErr);
+    expect((await importDividends("u", "PRIV_SYM")).error).toBe("Failed to save dividends");
+
+    const calls = vi.mocked(console.error).mock.calls;
+    expect(calls.length).toBe(2);
+    for (const call of calls) {
+      for (const arg of call) {
+        expect(arg).not.toBeInstanceOf(Error);
+      }
+      const logged = call.map(String).join(" ");
+      expect(logged).not.toContain("PRIV_SYM");
+      expect(logged).not.toContain("acc-99");
+      expect(logged).not.toContain("777.77");
+      expect(logged).not.toContain("INSERT INTO");
+      expect(logged).toContain("SQLITE_CONSTRAINT");
+    }
+  });
 });

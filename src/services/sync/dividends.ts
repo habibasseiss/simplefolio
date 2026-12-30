@@ -14,6 +14,7 @@ import type { Dividend } from "@/integrations/types";
 import { fetchDividends } from "@/integrations/yahoo";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { getNraTaxRate } from "@/lib/env";
+import { buildSafeSyncErrorLog } from "./report";
 
 const MAX_PARALLEL_SYMBOLS = 4;
 
@@ -112,7 +113,10 @@ async function importForSymbol(
       earliestEligibleDividendDate(transactions),
     );
   } catch (error) {
-    console.error(`[sync] dividends failed for ${symbol}:`, error);
+    console.error(
+      "[sync]",
+      JSON.stringify(buildSafeSyncErrorLog("sync.dividends.fetch_failed", error)),
+    );
     return failure("Failed to fetch dividends");
   }
 
@@ -141,7 +145,10 @@ async function importForSymbol(
         totalSkipped++;
       }
     } catch (error) {
-      console.error(`[sync] saving dividends failed for ${symbol}:`, error);
+      console.error(
+        "[sync]",
+        JSON.stringify(buildSafeSyncErrorLog("sync.dividends.save_failed", error)),
+      );
       return {
         inserted,
         skipped: totalSkipped,

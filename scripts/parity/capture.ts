@@ -385,7 +385,7 @@ export async function createCliParityRuntime(
       if (hadCurrenciesEnv) {
         process.env.CURRENCIES = previousCurrenciesEnv;
       } else {
-        delete process.env.CURRENCIES;
+        Reflect.deleteProperty(process.env, "CURRENCIES");
       }
     }
   }

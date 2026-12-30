@@ -2,6 +2,7 @@
 
 import type { ActionResult } from "@/actions/types";
 import { getCurrentUserId } from "@/data/user";
+import { maintenanceActionError } from "@/lib/maintenance";
 import {
   createTransactionSchema,
   updateTransactionSchema,
@@ -19,6 +20,9 @@ export async function createTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = createTransactionSchema.safeParse(readFields(formData));
   if (!parsed.success) {
     return { fieldErrors: parsed.error.flatten().fieldErrors };
@@ -36,6 +40,9 @@ export async function updateTransactionAction(
   _prev: ActionResult,
   formData: FormData,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const parsed = updateTransactionSchema.safeParse({
     ...readFields(formData),
     // The form only offers the tax for dividends; keep it on reinvested buys.
@@ -62,6 +69,9 @@ export async function updateTransactionAction(
 export async function deleteTransactionAction(
   txId: string,
 ): Promise<ActionResult> {
+  const blocked = maintenanceActionError();
+  if (blocked) return blocked;
+
   const result = await deleteTransaction(getCurrentUserId(), txId);
   if ("error" in result) return result;
 
