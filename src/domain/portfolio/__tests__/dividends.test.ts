@@ -536,9 +536,9 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-06-01", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-06-01", 10, { isDrip: true }),
+        entry("BUY", "2024-06-01", 10, { isDrip: true, unitPrice: 10 }),
         entry("DIVIDEND", "2024-06-01", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-06-01", 10, { isDrip: true }),
+        entry("BUY", "2024-06-01", 10, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: [
         dividend("2024-06-01", 1),
@@ -588,7 +588,7 @@ describe("planDividendImportEvents", () => {
             exDate: day("2024-03-15"),
           },
         }),
-        entry("BUY", "2024-03-22", 5, { isDrip: true }),
+        entry("BUY", "2024-03-22", 5, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: [dividend("2024-03-15", 0.25)],
     });
@@ -750,7 +750,7 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-06-08", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-06-08", 10, { isDrip: true }),
+        entry("BUY", "2024-06-08", 10, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: feed,
     });
@@ -770,9 +770,9 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-06-08", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-06-08", 10, { isDrip: true }),
+        entry("BUY", "2024-06-08", 10, { isDrip: true, unitPrice: 10 }),
         entry("DIVIDEND", "2024-06-08", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-06-08", 10, { isDrip: true }),
+        entry("BUY", "2024-06-08", 10, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: feed,
     });
@@ -799,7 +799,7 @@ describe("planDividendImportEvents", () => {
         transactions: [
           entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
           entry("DIVIDEND", recordedDate, 100, { unitPrice: 2 }),
-          entry("BUY", recordedDate, 20, { isDrip: true }),
+          entry("BUY", recordedDate, 20, { isDrip: true, unitPrice: 10 }),
         ],
         dividends: feed,
       });
@@ -826,7 +826,7 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-09-01", 100, { unitPrice: 1 }),
-        entry("BUY", "2024-09-01", 10, { isDrip: true }),
+        entry("BUY", "2024-09-01", 10, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: [...feed, dividend("2024-12-01", 1)],
     });
@@ -852,7 +852,7 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-06-08", 100, { unitPrice: 0.5 }),
-        entry("BUY", "2024-06-08", 5, { isDrip: true }),
+        entry("BUY", "2024-06-08", 5, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: distinctFeed,
     });
@@ -871,7 +871,7 @@ describe("planDividendImportEvents", () => {
       transactions: [
         entry("BUY", "2024-01-01", 100, { reinvestDividends: true }),
         entry("DIVIDEND", "2024-06-08", 100, { unitPrice: 1.75 }),
-        entry("BUY", "2024-06-08", 17.5, { isDrip: true }),
+        entry("BUY", "2024-06-08", 17.5, { isDrip: true, unitPrice: 10 }),
       ],
       dividends: distinctFeed,
     });

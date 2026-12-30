@@ -9,6 +9,16 @@ const PRICE_WINDOW_DAYS = 8;
 const MAX_PRICE_AGE_DAYS = 14;
 /** Tolerance for reconciling recorded manual dividend cash against feed cash. */
 const CASH_MATCH_EPSILON = 1e-6;
+/** Brokers round a reinvestment to the cent. */
+const REINVESTMENT_TOLERANCE = 0.01;
+/** An unnamed flagged DRIP can settle this long after its ex-date. */
+const MAX_SETTLEMENT_DAYS = 45;
+/** A buy this close to a dividend, and of a similar value, may be its DRIP. */
+const NEARBY_BUY_DAYS = 7;
+/** In a dividend's notes: no reinvestment buy is to be expected for it. */
+export const NO_DRIP_MARKER = "[no-drip]";
+/** Names the payout in the notes of a buy created by dividend sync. */
+const EX_DATE_NOTE = /Ex-date: (\d{4}-\d{2}-\d{2})/;
 
 export interface DividendImportClaim {
   eventKey: string;
@@ -25,6 +35,8 @@ export interface DividendLedgerEntry {
   unitPrice?: number;
   reinvestDividends: boolean;
   isDrip: boolean;
+  nraTax?: number | null;
+  notes?: string | null;
   /** Internal import event key if this row was created by dividend sync. */
   importEventKey?: string;
   /** Persisted original ex-date from the dividend import claim, if any. */
@@ -58,12 +70,28 @@ export interface PlannedDividendEvent {
 export interface AmbiguousDividendDate {
   exDate: Date;
   reason: string;
+  /** Per-share amounts the provider currently lists on this date. */
+  amounts: number[];
 }
 
 export interface DeferredDividendDate {
   exDate: Date;
   blockedByExDate: Date;
   reason: string;
+}
+
+/** Recorded dividends of one ex-date that are only partly reinvested. */
+export interface MissingReinvestment {
+  exDate: Date;
+  /** Dividends expecting a reinvestment buy, and how many have one. */
+  recorded: number;
+  covered: number;
+  /** Net value expected for the first dividend without one. */
+  expected: number;
+  /** A nearby buy that may be it, but whose value does not match. */
+  candidate?: { date: Date; value: number };
+  /** A flagged buy that may be it, or that of the later payout on `exDate`. */
+  laterBuy?: { date: Date; exDate: Date };
 }
 
 export interface DividendEventPlan {
@@ -73,6 +101,12 @@ export interface DividendEventPlan {
   ambiguousDates: AmbiguousDividendDate[];
   deferredDates: DeferredDividendDate[];
   skippedHistoricalDates: Date[];
+  /** Partly recorded reinvestments that hold back later payouts. */
+  missingReinvestments: MissingReinvestment[];
+  /** Ex-dates recorded without any reinvestment buy, taken as cash. */
+  unreinvestedDates: Date[];
+  /** Dates of DRIP buys that no dividend accounts for. */
+  orphanedReinvestmentDates: Date[];
 }
 
 interface DividendImportInput {
@@ -162,6 +196,9 @@ export function planDividendImportEvents({
     ambiguousDates: [],
     deferredDates: [],
     skippedHistoricalDates: [],
+    missingReinvestments: [],
+    unreinvestedDates: [],
+    orphanedReinvestmentDates: [],
   };
   // Planned reinvestments join the ledger so that later dividends compound.
   const ledger: DividendLedgerEntry[] = [...transactions];
@@ -228,6 +265,7 @@ export function planDividendImportEvents({
   }
 
   const feedDays = [...positiveByDate.entries()];
+  const feedExDates = feedDays.map(([, keyed]) => keyed[0].item.exDate);
 
   // Match stored import claims across the whole account ledger before the date
   // loop so date-corrected claimed rows match their original ex-date and never
@@ -251,10 +289,30 @@ export function planDividendImportEvents({
         dayMatches.set(feedIdx, txIdx);
       }
     }
+    if (keyed.length > 1) {
+      matchClaimsByAmount(
+        keyed,
+        (claimedIndicesByExDate.get(isoDate) ?? []).filter(
+          (idx) => !consumedClaimIndices.has(idx),
+        ),
+        dayMatches,
+        (idx) => ({
+          unitPrice: transactions[idx].unitPrice,
+          eventKey: claimedByIndex.get(idx)!.eventKey,
+        }),
+      ).forEach((idx) => consumedClaimIndices.add(idx));
+    }
     matchedClaimsByDay.set(isoDate, dayMatches);
   }
 
+  // Set when later share counts cannot be trusted. `unreported` holds a
+  // partly recorded reinvestment until a payout is actually held back.
   let blockedByAmbiguousDate: Date | null = null;
+  let unreported: MissingReinvestment | null = null;
+  // Cash-only dates, reported once a later payout is planned on top of them.
+  const unreportedCash: Date[] = [];
+  // Unnamed DRIP buys already attributed to an earlier recorded dividend.
+  const accountedDrips = new Set<DividendLedgerEntry>();
 
   for (let dayIdx = 0; dayIdx < feedDays.length; dayIdx++) {
     const [isoDate, keyed] = feedDays[dayIdx];
@@ -266,6 +324,24 @@ export function planDividendImportEvents({
       shares,
       sumShares(heldBefore.filter(isReinvesting)),
     );
+
+    const previous = feedDays[dayIdx - 1]?.[1];
+    if (blockedByAmbiguousDate === null && previous) {
+      const check = checkReinvestment({
+        transactions,
+        claimedByIndex,
+        exDates: feedExDates,
+        payout: dayIdx - 1,
+        singlePayout: previous.length === 1,
+        nraTax,
+      });
+      check.drips.forEach((tx) => accountedDrips.add(tx));
+      if (check.cashOnly) unreportedCash.push(previous[0].item.exDate);
+      if (check.missing) {
+        unreported = check.missing;
+        blockedByAmbiguousDate = check.missing.exDate;
+      }
+    }
 
     const dayClaimMatches =
       matchedClaimsByDay.get(isoDate) ?? new Map<number, number>();
@@ -316,6 +392,7 @@ export function planDividendImportEvents({
         plan.skipped += dayClaimMatches.size;
         plan.ambiguousDates.push({
           exDate,
+          amounts: keyed.map((entry) => entry.item.amount),
           reason: `Imported dividend claim(s) for ${isoDate} cannot be matched unambiguously after feed changes`,
         });
         if (reinvestingShares >= ZERO_POSITION_EPSILON) {
@@ -356,11 +433,18 @@ export function planDividendImportEvents({
         plan.skipped += keyed.length;
         continue;
       }
+      if (unreported && shares < ZERO_POSITION_EPSILON) {
+        plan.skipped += keyed.length;
+        continue;
+      }
+      if (unreported && plan.missingReinvestments.length === 0) {
+        plan.missingReinvestments.push(unreported);
+      }
       plan.skipped += dayClaimMatches.size;
       plan.deferredDates.push({
         exDate,
         blockedByExDate: blockedByAmbiguousDate,
-        reason: `Deferred payout on ${isoDate} because unresolved ambiguous DRIP on ${toIsoDate(blockedByAmbiguousDate)} affects share count`,
+        reason: `Deferred payout on ${isoDate} because an unresolved DRIP on ${toIsoDate(blockedByAmbiguousDate)} affects share count`,
       });
       continue;
     }
@@ -369,10 +453,6 @@ export function planDividendImportEvents({
       plan.skipped += keyed.length;
       continue;
     }
-
-    const existingDripsOnDay = ledger.filter(
-      (tx) => isDripBuy(tx) && toIsoDate(tx.date) === isoDate,
-    );
 
     let toImport = unmatchedFeed;
     let totalMatchedExisting = dayClaimMatches.size;
@@ -410,6 +490,7 @@ export function planDividendImportEvents({
       plan.skipped += dayClaimMatches.size;
       plan.ambiguousDates.push({
         exDate,
+        amounts: keyed.map((entry) => entry.item.amount),
         reason: `Multiple same-day payouts on ${isoDate} share the same identity`,
       });
       if (reinvestingShares >= ZERO_POSITION_EPSILON) {
@@ -482,6 +563,7 @@ export function planDividendImportEvents({
         plan.skipped += dayClaimMatches.size;
         plan.ambiguousDates.push({
           exDate,
+          amounts: keyed.map((entry) => entry.item.amount),
           reason: `Existing same-day dividend rows on ${isoDate} cannot be matched unambiguously`,
         });
         if (reinvestingShares >= ZERO_POSITION_EPSILON) {
@@ -516,6 +598,7 @@ export function planDividendImportEvents({
         plan.skipped += dayClaimMatches.size;
         plan.ambiguousDates.push({
           exDate,
+          amounts: keyed.map((entry) => entry.item.amount),
           reason: `Unreconciled same-day dividend payouts on ${isoDate} before a later manual dividend`,
         });
         blockedByAmbiguousDate = exDate;
@@ -526,54 +609,94 @@ export function planDividendImportEvents({
       continue;
     }
 
-    // Count how many matched dividends on this ex-date could legitimately own an
-    // existing DRIP buy on `isoDate`. If a matched claim was date-corrected and
-    // already has a DRIP buy on its new date, it does not account for a DRIP on `isoDate`.
-    let matchedExpectedDripsOnDay = totalMatchedExisting;
-    if (keyed.length > 1 && dayClaimMatches.size > 0) {
-      const movedDripBudgetByDate = new Map<string, number>();
-      for (const txIdx of dayClaimMatches.values()) {
-        const claimedDateIso = toIsoDate(transactions[txIdx].date);
-        if (claimedDateIso === isoDate) continue;
-        if (!movedDripBudgetByDate.has(claimedDateIso)) {
-          movedDripBudgetByDate.set(
-            claimedDateIso,
-            ledger.filter(
-              (tx) => isDripBuy(tx) && toIsoDate(tx.date) === claimedDateIso,
-            ).length,
-          );
-        }
-        const remainingMovedDrips = movedDripBudgetByDate.get(claimedDateIso) ?? 0;
-        if (remainingMovedDrips > 0) {
-          movedDripBudgetByDate.set(claimedDateIso, remainingMovedDrips - 1);
-          matchedExpectedDripsOnDay--;
-        }
-      }
+    // Buys known to reinvest this ex-date, wherever they or their dividends now
+    // sit. Each recorded payout owns one; only the surplus lacks a dividend.
+    const onDay = ledger.filter(
+      (tx) =>
+        isDripBuy(tx) &&
+        !accountedDrips.has(tx) &&
+        toIsoDate(tx.date) === isoDate &&
+        (namedExDate(tx) ?? isoDate) === isoDate,
+    );
+    // Buys that moved together with an already matched dividend.
+    const movedWithDividend = new Set<DividendLedgerEntry>();
+    for (const txIdx of dayClaimMatches.values()) {
+      const movedTo = toIsoDate(transactions[txIdx].date);
+      if (movedTo === isoDate) continue;
+      const buy = ledger.find(
+        (tx) =>
+          isDripBuy(tx) &&
+          !movedWithDividend.has(tx) &&
+          toIsoDate(tx.date) === movedTo &&
+          (namedExDate(tx) ?? isoDate) === isoDate,
+      );
+      if (buy) movedWithDividend.add(buy);
     }
+    const knownDrips = new Set([
+      ...onDay,
+      ...movedWithDividend,
+      ...ledger.filter(
+        (tx) => isDripBuy(tx) && namedExDate(tx) === isoDate,
+      ),
+    ]);
+    const surplus = knownDrips.size - totalMatchedExisting;
+    const isReinvestingDay = reinvestingShares > 0;
 
     if (
+      isReinvestingDay &&
       keyed.length > 1 &&
-      reinvestingShares > 0 &&
-      existingDripsOnDay.length > matchedExpectedDripsOnDay
+      onDay.length > 0 &&
+      onDay.length + movedWithDividend.size > totalMatchedExisting
     ) {
       plan.skipped += totalMatchedExisting;
       plan.ambiguousDates.push({
         exDate,
+        amounts: keyed.map((entry) => entry.item.amount),
         reason: `Existing same-day DRIP buy on ${isoDate} cannot be matched unambiguously`,
       });
-      if (reinvestingShares >= ZERO_POSITION_EPSILON) {
-        blockedByAmbiguousDate = exDate;
+      blockedByAmbiguousDate = exDate;
+      continue;
+    }
+
+    // Extra buys worth no more than the recorded payouts are likely parts of
+    // their reinvestments, not that of a payout without a dividend.
+    const recordedCash =
+      reinvestingShares *
+      (1 - (nraTax ?? 0)) *
+      keyed
+        .filter((entry) => !toImport.includes(entry))
+        .reduce((sum, entry) => sum + entry.item.amount, 0);
+    const splitBuys =
+      isReinvestingDay &&
+      totalMatchedExisting > 0 &&
+      surplus > 0 &&
+      explainedBy(knownDrips, recordedCash);
+
+    const unnamed =
+      isReinvestingDay && surplus <= 0
+        ? findUnnamedOrphan(transactions, exDate, nextExDate, accountedDrips)
+        : undefined;
+    const unclearOwner =
+      isReinvestingDay &&
+      (splitBuys || (surplus > 0 && surplus < toImport.length));
+    if (unnamed || unclearOwner) {
+      plan.skipped += totalMatchedExisting;
+      if (unnamed) {
+        plan.orphanedReinvestmentDates.push(unnamed.date);
+      } else {
+        plan.ambiguousDates.push({
+          exDate,
+          amounts: keyed.map((entry) => entry.item.amount),
+          reason: `A DRIP buy of ${isoDate} cannot be assigned to one payout`,
+        });
       }
+      blockedByAmbiguousDate = exDate;
       continue;
     }
 
     plan.skipped += totalMatchedExisting;
 
-    const shouldReinvest =
-      reinvestingShares > 0 &&
-      (keyed.length === 1
-        ? existingDripsOnDay.length === 0
-        : existingDripsOnDay.length <= matchedExpectedDripsOnDay);
+    const shouldReinvest = isReinvestingDay && surplus <= 0;
 
     const orderedToImport = [...toImport].sort((a, b) =>
       a.eventKey.localeCompare(b.eventKey),
@@ -613,10 +736,384 @@ export function planDividendImportEvents({
       }
 
       plan.events.push({ eventKey, dividend, reinvestment });
+      plan.unreinvestedDates.push(...unreportedCash.splice(0));
     }
   }
 
   return plan;
+}
+
+/**
+ * Assigns claimed rows whose key no longer matches to payouts of the same
+ * amount, e.g. after the user corrected a revised amount. All of them must fit,
+ * otherwise none is assigned. Returns the assigned rows.
+ */
+function matchClaimsByAmount(
+  keyed: readonly { item: DividendFeedItem; canonicalAmount: string }[],
+  claimRows: readonly number[],
+  dayMatches: Map<number, number>,
+  describe: (idx: number) => { unitPrice?: number; eventKey: string },
+): number[] {
+  const assigned = new Map<number, number>();
+  for (const txIdx of claimRows) {
+    const { unitPrice, eventKey } = describe(txIdx);
+    if (unitPrice === undefined || !(unitPrice > 0)) return [];
+    const amount = canonicalDividendAmount(unitPrice);
+    const feedIdx = keyed.findIndex(
+      (entry, idx) =>
+        !dayMatches.has(idx) &&
+        !assigned.has(idx) &&
+        entry.canonicalAmount === amount &&
+        !(entry.item.eventId?.trim() && extractEventKeyExplicitId(eventKey)),
+    );
+    if (feedIdx === -1) return [];
+    assigned.set(feedIdx, txIdx);
+  }
+  for (const [feedIdx, txIdx] of assigned) dayMatches.set(feedIdx, txIdx);
+  return [...assigned.values()];
+}
+
+/**
+ * Checks that dividends recorded by hand for one ex-date have their
+ * reinvestment. No buy at all reads as cash; buys for only some of them, or a
+ * nearby buy of another value, mean the ledger is half recorded. A flagged buy
+ * after a later ex-date that has no dividend could belong to either payout. A
+ * single payout is only checked while it is the latest recorded one.
+ */
+function checkReinvestment({
+  transactions,
+  claimedByIndex,
+  exDates,
+  payout,
+  singlePayout,
+  nraTax,
+}: {
+  transactions: readonly DividendLedgerEntry[];
+  claimedByIndex: ReadonlyMap<number, ResolvedClaim>;
+  /** Every ex-date of the feed, oldest first. */
+  exDates: readonly Date[];
+  /** Index in `exDates` of the payout to check; a later one must exist. */
+  payout: number;
+  singlePayout: boolean;
+  nraTax: number | null;
+}): {
+  missing?: MissingReinvestment;
+  cashOnly?: boolean;
+  /** Flagged buys attributed to these dividends. */
+  drips: DividendLedgerEntry[];
+} {
+  const none = { drips: [] };
+  const exDate = exDates[payout];
+  const nextExDate = exDates[payout + 1];
+  const recordedHere = findRecordedDividends(
+    transactions,
+    claimedByIndex,
+    exDate,
+    nextExDate,
+  );
+  if (!recordedHere.hasUnclaimed) return none;
+  if (
+    singlePayout &&
+    transactions.some((tx) => tx.type === "DIVIDEND" && tx.date >= nextExDate)
+  ) {
+    return none;
+  }
+
+  // Own buys first, so that the order of the rows cannot change the owner.
+  const own = matchOwnBuys(transactions, recordedHere, exDate, nextExDate, nraTax);
+  if (!own || own.recorded === 0) return none;
+  const { open, used, recorded } = own;
+
+  // A flagged buy without a note can settle after a later ex-date. It is taken
+  // only if that payout is recorded and does not need it.
+  let laterBuy: MissingReinvestment["laterBuy"];
+  const exDays = new Set(exDates.map(toIsoDate));
+  for (const buy of sortByDate(transactions)) {
+    if (open.isEmpty()) break;
+    if (!isDripBuy(buy) || namedExDate(buy)) continue;
+    const date = toIsoDate(buy.date);
+    if (
+      buy.date <= nextExDate ||
+      buy.date > addDays(exDate, MAX_SETTLEMENT_DAYS) ||
+      exDays.has(date) ||
+      recordedHere.otherDates.has(date) ||
+      recordedHere.dates.has(date)
+    ) {
+      continue;
+    }
+    const later = exDates.findLastIndex((other) => other <= buy.date);
+    const laterRecorded = findRecordedDividends(
+      transactions,
+      claimedByIndex,
+      exDates[later],
+      exDates[later + 1],
+    );
+    if (laterRecorded.rows.length === 0) {
+      laterBuy ??= { date: buy.date, exDate: exDates[later] };
+      continue;
+    }
+    const laterOwn = matchOwnBuys(
+      transactions,
+      laterRecorded,
+      exDates[later],
+      exDates[later + 1],
+      nraTax,
+    );
+    if (laterOwn?.used.includes(buy)) continue;
+    open.take(buy);
+    used.push(buy);
+  }
+  if (open.isEmpty()) return { drips: used };
+
+  const candidate = sortByDate(own.unmatched).find((buy) =>
+    open.targets().some(
+      ({ date, value }) =>
+        Math.abs(buy.date.getTime() - date.getTime()) <=
+          addDays(date, NEARBY_BUY_DAYS).getTime() - date.getTime() &&
+        Math.abs(valueOf(buy) - value) <= value / 2,
+    ),
+  );
+  const covered = recorded - open.size();
+  if (covered === 0 && !candidate && !laterBuy) {
+    return { cashOnly: true, drips: used };
+  }
+  return {
+    drips: used,
+    missing: {
+      exDate,
+      recorded,
+      covered,
+      expected: open.targets()[0].value,
+      ...(laterBuy && { laterBuy }),
+      ...(candidate && {
+        candidate: { date: candidate.date, value: valueOf(candidate) },
+      }),
+    },
+  };
+}
+
+/** Dividends of the payout whose interval starts at `exDate`. */
+function findRecordedDividends(
+  transactions: readonly DividendLedgerEntry[],
+  claimedByIndex: ReadonlyMap<number, ResolvedClaim>,
+  exDate: Date,
+  nextExDate: Date | undefined,
+) {
+  const isoDate = toIsoDate(exDate);
+  const rows: DividendLedgerEntry[] = [];
+  const otherDates = new Set<string>();
+  let hasUnclaimed = false;
+  transactions.forEach((tx, idx) => {
+    if (tx.type !== "DIVIDEND") return;
+    // An imported dividend belongs to its claim's ex-date, even if re-dated.
+    const claimed = claimedByIndex.get(idx)?.exDate;
+    const belongs = claimed
+      ? toIsoDate(claimed) === isoDate
+      : tx.date >= exDate && (!nextExDate || tx.date < nextExDate);
+    if (belongs) {
+      rows.push(tx);
+      hasUnclaimed ||= !claimedByIndex.has(idx);
+    } else {
+      otherDates.add(toIsoDate(tx.date));
+    }
+  });
+  const dates = new Set(rows.map((tx) => toIsoDate(tx.date)));
+  return { rows: sortByDate(rows), dates, otherDates, hasUnclaimed };
+}
+
+/**
+ * Matches recorded dividends with the buys that are theirs: those naming the
+ * ex-date, and unnamed ones on a dividend's date or inside the interval. Null
+ * when the position does not reinvest.
+ */
+function matchOwnBuys(
+  transactions: readonly DividendLedgerEntry[],
+  { rows, dates, otherDates }: ReturnType<typeof findRecordedDividends>,
+  exDate: Date,
+  nextExDate: Date | undefined,
+  nraTax: number | null,
+) {
+  const heldBefore = transactions.filter((tx) => tx.date < exDate);
+  const shares = sumShares(heldBefore);
+  const reinvesting = Math.min(
+    shares,
+    sumShares(heldBefore.filter(isReinvesting)),
+  );
+  if (reinvesting < ZERO_POSITION_EPSILON) return null;
+
+  // The net value of each dividend, then what a broker or an incomplete entry
+  // could give instead: the configured tax, or the whole dividend reinvested.
+  const open = openDividends(
+    rows
+      .filter((tx) => !tx.notes?.toLowerCase().includes(NO_DRIP_MARKER))
+      .map((tx) => {
+        const gross = tx.quantity * (tx.unitPrice ?? 0);
+        return [tx.nraTax ?? 0, tx.nraTax || (nraTax ?? 0)].flatMap((tax) =>
+          [reinvesting / shares, 1].map((part) => ({
+            date: tx.date,
+            value: gross * (1 - tax) * part,
+          })),
+        );
+      })
+      .filter((targets) => targets[0].value > REINVESTMENT_TOLERANCE),
+  );
+  const recorded = open.size();
+
+  const isoDate = toIsoDate(exDate);
+  const inInterval = (tx: DividendLedgerEntry) =>
+    tx.date >= exDate && (!nextExDate || tx.date < nextExDate);
+  const buys = sortByDate(transactions).filter((tx) => tx.type === "BUY");
+
+  // A flagged buy is a reinvestment whatever its value: whole shares leave
+  // cash over, and brokers round shares. Each one covers one dividend.
+  const rank = (tx: DividendLedgerEntry) =>
+    namedExDate(tx) ? 0 : dates.has(toIsoDate(tx.date)) ? 1 : 2;
+  const flagged = buys
+    .filter((tx) => {
+      const named = namedExDate(tx);
+      if (named) return named === isoDate;
+      if (!tx.isDrip || tx.date < exDate) return false;
+      const date = toIsoDate(tx.date);
+      return dates.has(date) || (inInterval(tx) && !otherDates.has(date));
+    })
+    .sort((a, b) => rank(a) - rank(b));
+  const used: DividendLedgerEntry[] = [];
+  for (const buy of flagged) {
+    if (open.isEmpty()) break;
+    used.push(buy);
+    open.take(buy);
+  }
+
+  // The transaction form cannot flag a DRIP, so a plain buy counts when its
+  // value is that of one dividend, or of everything still missing.
+  const unmatched: DividendLedgerEntry[] = [];
+  for (const buy of buys) {
+    if (buy.isDrip || namedExDate(buy) || buy.date < exDate) continue;
+    if (inInterval(buy) && open.takeMatching(buy)) used.push(buy);
+    else unmatched.push(buy);
+  }
+  return { open, used, unmatched, recorded };
+}
+
+type DividendTargets = { date: Date; value: number }[];
+
+/** Dividends still without a buy, each with the values its buy could have. */
+function openDividends(initial: DividendTargets[]) {
+  let open = initial;
+  const matches = (buy: DividendLedgerEntry, target: number, count = 1) =>
+    Math.abs(valueOf(buy) - target) <=
+    Math.max(
+      REINVESTMENT_TOLERANCE * count,
+      target * 1e-3,
+      shareRounding(buy, target),
+    );
+  const coversAll = (buy: DividendLedgerEntry) =>
+    open.length > 1 &&
+    open[0].some((_, kind) =>
+      matches(
+        buy,
+        open.reduce((sum, targets) => sum + targets[kind].value, 0),
+        open.length,
+      ),
+    );
+  return {
+    size: () => open.length,
+    isEmpty: () => open.length === 0,
+    targets: () => open.flat(),
+    /** Gives a flagged buy its closest dividend, or all of them. */
+    take(buy: DividendLedgerEntry) {
+      if (coversAll(buy)) {
+        open = [];
+        return;
+      }
+      const distance = (targets: DividendTargets) =>
+        Math.abs(valueOf(buy) - targets[0].value);
+      const closest = open.reduce((best, targets) =>
+        distance(targets) < distance(best) ? targets : best,
+      );
+      open = open.filter((targets) => targets !== closest);
+    },
+    /** Gives a plain buy only what its value matches. */
+    takeMatching(buy: DividendLedgerEntry): boolean {
+      const index = open.findIndex((targets) =>
+        targets.some(({ value }) => matches(buy, value)),
+      );
+      if (index !== -1) open = open.filter((_, i) => i !== index);
+      else if (coversAll(buy)) open = [];
+      else return false;
+      return true;
+    },
+  };
+}
+
+function valueOf(tx: DividendLedgerEntry): number {
+  return tx.quantity * (tx.unitPrice ?? 0);
+}
+
+/** Oldest first, so that results do not depend on the order of the rows. */
+function sortByDate(transactions: readonly DividendLedgerEntry[]) {
+  return [...transactions].sort(
+    (a, b) => a.date.getTime() - b.date.getTime() || valueOf(a) - valueOf(b),
+  );
+}
+
+/**
+ * Whether the DRIP buys of one day add up to what its recorded payouts paid, as
+ * when one reinvestment was split by hand.
+ */
+function explainedBy(
+  drips: ReadonlySet<DividendLedgerEntry>,
+  cash: number,
+): boolean {
+  let value = 0;
+  let rounding = 0;
+  for (const buy of drips) {
+    value += valueOf(buy);
+    rounding += shareRounding(buy, cash);
+  }
+  return (
+    Math.abs(value - cash) <=
+    Math.max(REINVESTMENT_TOLERANCE * drips.size, cash * 1e-3, rounding)
+  );
+}
+
+/**
+ * How far rounding a fractional quantity can move a buy's value, capped so it
+ * stays close to `target`. Whole quantities get no allowance. One decimal is
+ * read as three, since storage drops trailing zeros (0.200 is kept as 0.2).
+ */
+function shareRounding(buy: DividendLedgerEntry, target: number): number {
+  const decimals = String(buy.quantity).split(".")[1]?.length ?? 0;
+  if (decimals === 0) return 0;
+  const precision = decimals === 1 ? 3 : decimals;
+  return Math.min((buy.unitPrice ?? 0) * 10 ** -precision, target * 0.02);
+}
+
+/** The ex-date a synced DRIP buy names in its notes. */
+function namedExDate(tx: DividendLedgerEntry): string | undefined {
+  return tx.notes?.match(EX_DATE_NOTE)?.[1];
+}
+
+/** A DRIP buy after the ex-date that names no payout and has no dividend. */
+function findUnnamedOrphan(
+  transactions: readonly DividendLedgerEntry[],
+  exDate: Date,
+  nextExDate: Date | undefined,
+  accounted: ReadonlySet<DividendLedgerEntry>,
+): DividendLedgerEntry | undefined {
+  return transactions.find(
+    (tx) =>
+      isDripBuy(tx) &&
+      !accounted.has(tx) &&
+      tx.date > exDate &&
+      (!nextExDate || tx.date < nextExDate) &&
+      !namedExDate(tx) &&
+      !transactions.some(
+        (other) =>
+          other.type === "DIVIDEND" &&
+          toIsoDate(other.date) === toIsoDate(tx.date),
+      ),
+  );
 }
 
 function sortByExDate<T extends { exDate: Date }>(dividends: readonly T[]) {

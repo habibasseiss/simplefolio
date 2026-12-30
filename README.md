@@ -24,6 +24,7 @@ Open `/fire` to compare the age you first reach financial independence with the 
 - **Granular Transaction Types** — Record BUYS, SELLS, and DIVIDEND payments manually or via bulk imports.
 - **DRIP & Tax Support** — First-class support for Dividend Reinvestment Plans (DRIP) and the ability to apply non-resident alien (NRA) withholding taxes on dividend income.
 - **Automated Dividend Imports** — Stay on top of your passive income with an automated daily background task that syncs new dividends to your accounts.
+  When you record a dividend by hand on a reinvesting position, also record its reinvestment buy. A dividend without any buy is treated as cash, with a warning. If only part of a reinvestment is recorded, or a nearby buy has another value, later dividends are held back until you complete it or add `[no-drip]` ("nothing more to record") to the dividend's notes.
 
 ### 🌎 Global Asset Coverage
 - **Equities & ETFs** — Seamless symbol search, metadata resolution, and historical price syncing powered by Yahoo Finance.
