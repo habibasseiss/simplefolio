@@ -86,6 +86,82 @@ export interface ParsedTransactionsCsv {
   rows: CsvRow[];
 }
 
+export type CsvRowOrder = "oldest-first" | "newest-first";
+export type CsvRowOrderOption = "auto" | CsvRowOrder;
+export type ResolvedCsvRowOrder = CsvRowOrder | "ambiguous";
+
+export interface CsvOrderableRow {
+  transaction: {
+    date: Date;
+    type?: Transaction["type"];
+    symbol?: string;
+  };
+}
+
+export const AMBIGUOUS_CSV_ROW_ORDER_MESSAGE =
+  'Cannot determine same-day trade order automatically because dates do not show file direction and a symbol has both BUY and SELL trades on the same day. Choose "Oldest first" or "Newest first" and try again.';
+
+/**
+ * Resolves the chronological insertion order for parsed CSV rows so SQLite's
+ * ascending `sequence` matches recorded trade order.
+ *
+ * - `"oldest-first"`: inserts rows top-to-bottom (ordinary chronological CSV).
+ * - `"newest-first"`: inserts rows bottom-to-top (Simplefolio CSV export order).
+ * - `"auto"`: detects monotonic multi-day descending files (Simplefolio exports)
+ *   and imports them bottom-to-top; detects monotonic ascending files as
+ *   top-to-bottom; when dates alone cannot prove direction (e.g. single-day or
+ *   mixed-date files) and a symbol has both BUY and SELL trades on the same day,
+ *   returns `"ambiguous"` so the caller must require an explicit direction.
+ */
+export function resolveCsvRowOrder(
+  rows: readonly CsvOrderableRow[],
+  rowOrder: CsvRowOrderOption = "auto",
+): ResolvedCsvRowOrder {
+  if (rowOrder === "oldest-first" || rowOrder === "newest-first") {
+    return rowOrder;
+  }
+  if (rows.length < 2) return "oldest-first";
+
+  let hasIncrease = false;
+  let hasDecrease = false;
+  for (let i = 1; i < rows.length; i++) {
+    const prev = rows[i - 1].transaction.date.getTime();
+    const curr = rows[i].transaction.date.getTime();
+    if (curr > prev) hasIncrease = true;
+    if (curr < prev) hasDecrease = true;
+  }
+  if (hasDecrease && !hasIncrease) return "newest-first";
+  if (hasIncrease && !hasDecrease) return "oldest-first";
+  return hasOrderSensitiveSameDayTrades(rows) ? "ambiguous" : "oldest-first";
+}
+
+function hasOrderSensitiveSameDayTrades(
+  rows: readonly CsvOrderableRow[],
+): boolean {
+  const typesByKey = new Map<string, Set<Transaction["type"]>>();
+  for (const { transaction } of rows) {
+    if (transaction.type !== "BUY" && transaction.type !== "SELL") continue;
+    const key = `${toIsoDate(transaction.date)}|${transaction.symbol ?? ""}`;
+    const seen = typesByKey.get(key) ?? new Set<Transaction["type"]>();
+    seen.add(transaction.type);
+    if (seen.has("BUY") && seen.has("SELL")) return true;
+    typesByKey.set(key, seen);
+  }
+  return false;
+}
+
+/** Returns rows ordered chronologically for ascending sequence assignment. */
+export function orderCsvRowsForInsert<T extends CsvOrderableRow>(
+  rows: readonly T[],
+  rowOrder: CsvRowOrderOption = "auto",
+): T[] {
+  const resolved = resolveCsvRowOrder(rows, rowOrder);
+  if (resolved === "ambiguous") {
+    throw new Error(AMBIGUOUS_CSV_ROW_ORDER_MESSAGE);
+  }
+  return resolved === "newest-first" ? [...rows].reverse() : [...rows];
+}
+
 export function parseTransactions(csv: string): ParsedTransactionsCsv {
   const [header, ...records] = parseCsv(csv);
   const headerNames =

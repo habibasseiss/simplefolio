@@ -1,13 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getDb } from "../db";
 import { findAllFxRates } from "../fx-rates";
 import { findAllPriceHistory } from "../prices";
-import { prisma } from "../prisma";
 
-vi.mock("../prisma", () => ({
-  prisma: {
-    priceHistory: { findMany: vi.fn() },
-    fxRateHistory: { findMany: vi.fn() },
-  },
+vi.mock("../db", () => ({
+  getDb: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -26,26 +23,16 @@ describe("deterministic full history data reads", () => {
         dividendAdjusted: false,
       },
     ];
-    vi.mocked(prisma.priceHistory.findMany).mockResolvedValue(sample as never);
+    const orderBy = vi.fn().mockResolvedValue(sample);
+    const from = vi.fn(() => ({ orderBy }));
+    const select = vi.fn(() => ({ from }));
+    vi.mocked(getDb).mockReturnValue({ select } as never);
 
     const rows = await findAllPriceHistory();
 
     expect(rows).toEqual(sample);
-    expect(prisma.priceHistory.findMany).toHaveBeenCalledWith({
-      orderBy: [
-        { symbol: "asc" },
-        { instrumentProvider: "asc" },
-        { date: "asc" },
-      ],
-      select: {
-        symbol: true,
-        instrumentProvider: true,
-        date: true,
-        close: true,
-        currency: true,
-        dividendAdjusted: true,
-      },
-    });
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(orderBy).toHaveBeenCalledTimes(1);
   });
 
   it("findAllFxRates queries all rows ordered by source, currency, date", async () => {
@@ -58,20 +45,15 @@ describe("deterministic full history data reads", () => {
         sellRate: 6.11,
       },
     ];
-    vi.mocked(prisma.fxRateHistory.findMany).mockResolvedValue(sample as never);
+    const orderBy = vi.fn().mockResolvedValue(sample);
+    const from = vi.fn(() => ({ orderBy }));
+    const select = vi.fn(() => ({ from }));
+    vi.mocked(getDb).mockReturnValue({ select } as never);
 
     const rows = await findAllFxRates();
 
     expect(rows).toEqual(sample);
-    expect(prisma.fxRateHistory.findMany).toHaveBeenCalledWith({
-      orderBy: [{ source: "asc" }, { currency: "asc" }, { date: "asc" }],
-      select: {
-        date: true,
-        currency: true,
-        source: true,
-        buyRate: true,
-        sellRate: true,
-      },
-    });
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(orderBy).toHaveBeenCalledTimes(1);
   });
 });

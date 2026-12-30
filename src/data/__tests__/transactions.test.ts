@@ -1,19 +1,27 @@
 import { toIsoDate } from "@/domain/dates";
-import { expect, it, vi } from "vitest";
-import { prisma } from "../prisma";
+import { beforeEach, expect, it, vi } from "vitest";
+import { getDb } from "../db";
 import { findForeignRateDates } from "../transactions";
 
-vi.mock("../prisma", () => ({
-  prisma: { transaction: { findMany: vi.fn() } },
+vi.mock("../db", () => ({
+  getDb: vi.fn(),
 }));
 
+beforeEach(() => {
+  vi.resetAllMocks();
+});
+
 it("adds the settlement date of each sale, without repeating dates", async () => {
-  const usd = { account: { currency: "USD" }, symbol: "VT" };
-  vi.mocked(prisma.transaction.findMany).mockResolvedValue([
-    { ...usd, type: "BUY", date: new Date("2025-08-01") },
-    { ...usd, type: "SELL", date: new Date("2025-08-01") },
-    { ...usd, type: "DIVIDEND", date: new Date("2025-08-04") },
-  ] as never);
+  const orderBy = vi.fn().mockResolvedValue([
+    { currency: "USD", symbol: "VT", type: "BUY", date: new Date("2025-08-01") },
+    { currency: "USD", symbol: "VT", type: "SELL", date: new Date("2025-08-01") },
+    { currency: "USD", symbol: "VT", type: "DIVIDEND", date: new Date("2025-08-04") },
+  ]);
+  const where = vi.fn(() => ({ orderBy }));
+  const innerJoin = vi.fn(() => ({ where }));
+  const from = vi.fn(() => ({ innerJoin }));
+  const selectDistinct = vi.fn(() => ({ from }));
+  vi.mocked(getDb).mockReturnValue({ selectDistinct } as never);
 
   const dates = await findForeignRateDates("u");
 

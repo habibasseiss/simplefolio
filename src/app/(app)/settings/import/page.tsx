@@ -4,6 +4,7 @@ import { batchImportAction } from "@/actions/batch-import.actions"
 import { SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { Button } from "@/components/ui/button"
+import type { CsvRowOrderOption } from "@/domain/transaction/csv"
 import type { BatchImportResult } from "@/services/import"
 import { CheckCircle2Icon, Loader2Icon, UploadIcon, XCircleIcon } from "lucide-react"
 import { useRef, useState, useTransition } from "react"
@@ -13,6 +14,7 @@ BUY,VT,2025-11-17,7.19580283,USD,138.9699,0.0,,Schwab,true,false`
 
 export default function BatchImportPage() {
   const [result, setResult] = useState<BatchImportResult | null>(null)
+  const [rowOrder, setRowOrder] = useState<CsvRowOrderOption>("auto")
   const [isPending, startTransition] = useTransition()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -21,7 +23,7 @@ export default function BatchImportPage() {
     if (!csv.trim()) return
     setResult(null)
     startTransition(async () => {
-      const res = await batchImportAction(csv)
+      const res = await batchImportAction(csv, rowOrder)
       setResult(res)
     })
   }
@@ -60,6 +62,34 @@ export default function BatchImportPage() {
             className="min-h-48 w-full rounded-lg border bg-background px-3 py-2 font-mono text-sm resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             placeholder="Paste CSV here…"
           />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="csv-row-order"
+            className="text-xs font-medium text-muted-foreground uppercase tracking-wide"
+          >
+            Row Order
+          </label>
+          <select
+            id="csv-row-order"
+            value={rowOrder}
+            onChange={(event) =>
+              setRowOrder(event.target.value as CsvRowOrderOption)
+            }
+            className="w-full max-w-md rounded-lg border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <option value="auto">
+              Auto (detect multi-day exports; requires explicit order for
+              ambiguous same-day trades)
+            </option>
+            <option value="oldest-first">
+              Oldest first (chronological recorded order)
+            </option>
+            <option value="newest-first">
+              Newest first (Simplefolio CSV export order)
+            </option>
+          </select>
         </div>
 
         <Button

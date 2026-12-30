@@ -17,7 +17,6 @@ vi.mock("@/data/fx-rates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/fx-rates")>()),
   loadPtaxRates: vi.fn(),
 }));
-vi.mock("@/data/prisma", () => ({ prisma: {} }));
 vi.mock("@/data/prices");
 vi.mock("@/data/symbols");
 vi.mock("@/data/transactions");

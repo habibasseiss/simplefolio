@@ -13,7 +13,6 @@ import {
 import { fetchPtaxRates } from "@/integrations/ptax";
 import { backfillFxSnapshots, getPtaxSnapshot, syncPtaxRates } from "../ptax";
 
-vi.mock("@/data/prisma", () => ({ prisma: {} }));
 vi.mock("@/data/transactions");
 vi.mock("@/integrations/ptax");
 vi.mock("@/data/fx-rates", async (importActual) => ({

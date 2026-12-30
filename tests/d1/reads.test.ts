@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import type * as PrismaAccounts from "@/data/accounts";
+import type * as AccountsFacade from "@/data/accounts";
 import { chunkForSql, D1_MAX_BOUND_PARAMETERS } from "@/data/batch";
 import {
   createAccount,
@@ -24,10 +24,9 @@ import {
   findTransactions,
   findTransactionsWithoutSnapshot,
   type TradedInstrument,
+  type TransactionFilter,
   type TransactionRow,
 } from "@/data/d1/transactions";
-import type * as PrismaSymbols from "@/data/symbols";
-import type * as PrismaTransactions from "@/data/transactions";
 import { setTestDbResolver, type Database } from "@/data/db";
 import {
   accounts,
@@ -35,6 +34,12 @@ import {
   users,
   type NewTransactionRecord,
 } from "@/data/schema";
+import type * as SymbolsFacade from "@/data/symbols";
+import type * as TransactionsFacade from "@/data/transactions";
+import type {
+  CreateAccountInput,
+  UpdateAccountInput,
+} from "@/domain/account/account.schema";
 import { toIsoDate } from "@/domain/dates";
 import type { InstrumentType, ProviderId } from "@/domain/instrument";
 import {
@@ -51,6 +56,7 @@ import { summarizePortfolio } from "@/domain/portfolio/summary";
 import { buildTaxReport } from "@/domain/tax/tax-report";
 import { serializeTransactions } from "@/domain/transaction/csv";
 import type { FxSnapshots } from "@/domain/transaction/fx-snapshots.types";
+import type { TransactionType } from "@/domain/transaction/transaction.types";
 import { createLocalD1, type LocalD1Handle } from "./setup";
 
 type AssertExact<A, B> = [A] extends [B]
@@ -59,149 +65,215 @@ type AssertExact<A, B> = [A] extends [B]
     : false
   : false;
 
-type AssertAssignable<Sub, Super> = [Sub] extends [Super] ? true : false;
+// Independent, non-circular repository contract definitions anchored to domain types.
+type ExpectedAccount = {
+  id: string;
+  name: string;
+  currency: string;
+  website: string | null;
+  userId: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
 
-type NarrowedPrismaSymbol = Omit<
-  NonNullable<Awaited<ReturnType<typeof PrismaSymbols.findSymbol>>>,
-  "instrumentType" | "instrumentProvider"
-> & {
+type ExpectedAccountWithCount = ExpectedAccount & {
+  _count: { transactions: number };
+};
+
+type ExpectedSymbolInput = {
+  ticker: string;
+  name: string | null;
+  exchange: string | null;
   instrumentType: InstrumentType;
   instrumentProvider: ProviderId;
 };
 
-// Compile-time contract parity with existing Prisma repositories (read shapes & inputs).
-// Each property resolves to `true` or `false` (never `never`), and `AllTrue` + literal
-// verification guarantee that any single mismatch independently fails compilation.
+type ExpectedSymbol = {
+  ticker: string;
+  name: string | null;
+  exchange: string | null;
+  instrumentType: InstrumentType;
+  instrumentProvider: ProviderId;
+  withholdingRefundable: boolean;
+};
+
+type ExpectedTransactionRow = {
+  id: string;
+  type: TransactionType;
+  symbol: string;
+  instrumentType: InstrumentType;
+  instrumentProvider: ProviderId;
+  date: Date;
+  quantity: number;
+  unitPrice: number;
+  fee: number;
+  purchaseRate: number | null;
+  nraTax: number | null;
+  notes: string | null;
+  fxSnapshots: FxSnapshots | null;
+  reinvestDividends: boolean;
+  isDrip: boolean;
+  accountId: string;
+  createdAt: Date;
+  updatedAt: Date;
+  account: { id: string; name: string; currency: string };
+};
+
+type ExpectedTradedInstrument = {
+  symbol: string;
+  instrumentType: InstrumentType;
+  instrumentProvider: ProviderId;
+  quantity: number;
+  firstTradeDate: Date;
+};
+
+type ExpectedTransactionWithoutSnapshot = {
+  id: string;
+  date: Date;
+  account: { currency: string };
+};
+
+// Compile-time contract checks verifying the switched facades against explicit
+// domain-anchored contracts (never circularly comparing a facade to itself).
 type ContractChecks = {
   findAccounts: AssertExact<
-    Awaited<ReturnType<typeof findAccounts>>,
-    Awaited<ReturnType<typeof PrismaAccounts.findAccounts>>
+    Awaited<ReturnType<typeof AccountsFacade.findAccounts>>,
+    ExpectedAccountWithCount[]
   >;
   findAccountsParams: AssertExact<
-    Parameters<typeof findAccounts>,
-    Parameters<typeof PrismaAccounts.findAccounts>
+    Parameters<typeof AccountsFacade.findAccounts>,
+    [string]
   >;
   findAccountById: AssertExact<
-    Awaited<ReturnType<typeof findAccountById>>,
-    Awaited<ReturnType<typeof PrismaAccounts.findAccountById>>
+    Awaited<ReturnType<typeof AccountsFacade.findAccountById>>,
+    ExpectedAccount | null
   >;
   findAccountByIdParams: AssertExact<
-    Parameters<typeof findAccountById>,
-    Parameters<typeof PrismaAccounts.findAccountById>
+    Parameters<typeof AccountsFacade.findAccountById>,
+    [string, string]
   >;
   createAccount: AssertExact<
-    Awaited<ReturnType<typeof createAccount>>,
-    Awaited<ReturnType<typeof PrismaAccounts.createAccount>>
+    Awaited<ReturnType<typeof AccountsFacade.createAccount>>,
+    ExpectedAccount
   >;
   createAccountParams: AssertExact<
-    Parameters<typeof createAccount>,
-    Parameters<typeof PrismaAccounts.createAccount>
+    Parameters<typeof AccountsFacade.createAccount>,
+    [string, CreateAccountInput]
   >;
   updateAccount: AssertExact<
-    Awaited<ReturnType<typeof updateAccount>>,
-    Awaited<ReturnType<typeof PrismaAccounts.updateAccount>>
+    Awaited<ReturnType<typeof AccountsFacade.updateAccount>>,
+    ExpectedAccount
   >;
   updateAccountParams: AssertExact<
-    Parameters<typeof updateAccount>,
-    Parameters<typeof PrismaAccounts.updateAccount>
+    Parameters<typeof AccountsFacade.updateAccount>,
+    [string, string, UpdateAccountInput]
   >;
   deleteAccount: AssertExact<
-    Awaited<ReturnType<typeof deleteAccount>>,
-    Awaited<ReturnType<typeof PrismaAccounts.deleteAccount>>
+    Awaited<ReturnType<typeof AccountsFacade.deleteAccount>>,
+    ExpectedAccount
   >;
   deleteAccountParams: AssertExact<
-    Parameters<typeof deleteAccount>,
-    Parameters<typeof PrismaAccounts.deleteAccount>
+    Parameters<typeof AccountsFacade.deleteAccount>,
+    [string, string]
   >;
-  SymbolInput: AssertExact<SymbolInput, PrismaSymbols.SymbolInput>;
+  SymbolInput: AssertExact<SymbolsFacade.SymbolInput, ExpectedSymbolInput>;
   saveSymbol: AssertExact<
-    Awaited<ReturnType<typeof saveSymbol>>,
-    Awaited<ReturnType<typeof PrismaSymbols.saveSymbol>>
+    Awaited<ReturnType<typeof SymbolsFacade.saveSymbol>>,
+    void
   >;
   saveSymbolParams: AssertExact<
-    Parameters<typeof saveSymbol>,
-    Parameters<typeof PrismaSymbols.saveSymbol>
+    Parameters<typeof SymbolsFacade.saveSymbol>,
+    [ExpectedSymbolInput]
   >;
-  findSymbolAssignable: AssertAssignable<
-    Awaited<ReturnType<typeof findSymbol>>,
-    Awaited<ReturnType<typeof PrismaSymbols.findSymbol>>
-  >;
-  findSymbolExactNarrowed: AssertExact<
-    Awaited<ReturnType<typeof findSymbol>>,
-    NarrowedPrismaSymbol | null
+  findSymbolExact: AssertExact<
+    Awaited<ReturnType<typeof SymbolsFacade.findSymbol>>,
+    ExpectedSymbol | null
   >;
   findSymbolParams: AssertExact<
-    Parameters<typeof findSymbol>,
-    Parameters<typeof PrismaSymbols.findSymbol>
+    Parameters<typeof SymbolsFacade.findSymbol>,
+    [string]
   >;
   findSymbolNames: AssertExact<
-    Awaited<ReturnType<typeof findSymbolNames>>,
-    Awaited<ReturnType<typeof PrismaSymbols.findSymbolNames>>
+    Awaited<ReturnType<typeof SymbolsFacade.findSymbolNames>>,
+    Map<string, string | null>
   >;
   findSymbolNamesParams: AssertExact<
-    Parameters<typeof findSymbolNames>,
-    Parameters<typeof PrismaSymbols.findSymbolNames>
+    Parameters<typeof SymbolsFacade.findSymbolNames>,
+    [readonly string[]]
   >;
   findRefundableSymbols: AssertExact<
-    Awaited<ReturnType<typeof findRefundableSymbols>>,
-    Awaited<ReturnType<typeof PrismaSymbols.findRefundableSymbols>>
+    Awaited<ReturnType<typeof SymbolsFacade.findRefundableSymbols>>,
+    Set<string>
   >;
   findRefundableSymbolsParams: AssertExact<
-    Parameters<typeof findRefundableSymbols>,
-    Parameters<typeof PrismaSymbols.findRefundableSymbols>
+    Parameters<typeof SymbolsFacade.findRefundableSymbols>,
+    []
   >;
   saveWithholdingRefundable: AssertExact<
-    Awaited<ReturnType<typeof saveWithholdingRefundable>>,
-    Awaited<ReturnType<typeof PrismaSymbols.saveWithholdingRefundable>>
+    Awaited<ReturnType<typeof SymbolsFacade.saveWithholdingRefundable>>,
+    void
   >;
   saveWithholdingRefundableParams: AssertExact<
-    Parameters<typeof saveWithholdingRefundable>,
-    Parameters<typeof PrismaSymbols.saveWithholdingRefundable>
+    Parameters<typeof SymbolsFacade.saveWithholdingRefundable>,
+    [string, boolean]
   >;
-  TransactionRow: AssertExact<TransactionRow, PrismaTransactions.TransactionRow>;
+  TransactionRow: AssertExact<
+    TransactionsFacade.TransactionRow,
+    ExpectedTransactionRow
+  >;
+  TransactionRowOmitsSequence: AssertExact<
+    "sequence" extends keyof TransactionsFacade.TransactionRow ? true : false,
+    false
+  >;
   TradedInstrument: AssertExact<
-    TradedInstrument,
-    PrismaTransactions.TradedInstrument
+    TransactionsFacade.TradedInstrument,
+    ExpectedTradedInstrument
   >;
   findTransactions: AssertExact<
-    Awaited<ReturnType<typeof findTransactions>>,
-    Awaited<ReturnType<typeof PrismaTransactions.findTransactions>>
+    Awaited<ReturnType<typeof TransactionsFacade.findTransactions>>,
+    ExpectedTransactionRow[]
   >;
   findTransactionsParams: AssertExact<
-    Parameters<typeof findTransactions>,
-    Parameters<typeof PrismaTransactions.findTransactions>
+    Parameters<typeof TransactionsFacade.findTransactions>,
+    [string, TransactionFilter?]
   >;
   findTransactionById: AssertExact<
-    Awaited<ReturnType<typeof findTransactionById>>,
-    Awaited<ReturnType<typeof PrismaTransactions.findTransactionById>>
+    Awaited<ReturnType<typeof TransactionsFacade.findTransactionById>>,
+    ExpectedTransactionRow | null
   >;
   findTransactionByIdParams: AssertExact<
-    Parameters<typeof findTransactionById>,
-    Parameters<typeof PrismaTransactions.findTransactionById>
+    Parameters<typeof TransactionsFacade.findTransactionById>,
+    [string, string]
   >;
   findTransactionsWithoutSnapshot: AssertExact<
-    Awaited<ReturnType<typeof findTransactionsWithoutSnapshot>>,
-    Awaited<ReturnType<typeof PrismaTransactions.findTransactionsWithoutSnapshot>>
+    Awaited<
+      ReturnType<typeof TransactionsFacade.findTransactionsWithoutSnapshot>
+    >,
+    ExpectedTransactionWithoutSnapshot[]
   >;
   findTransactionsWithoutSnapshotParams: AssertExact<
-    Parameters<typeof findTransactionsWithoutSnapshot>,
-    Parameters<typeof PrismaTransactions.findTransactionsWithoutSnapshot>
+    Parameters<typeof TransactionsFacade.findTransactionsWithoutSnapshot>,
+    [string]
   >;
   findTradedInstruments: AssertExact<
-    Awaited<ReturnType<typeof findTradedInstruments>>,
-    Awaited<ReturnType<typeof PrismaTransactions.findTradedInstruments>>
+    Awaited<ReturnType<typeof TransactionsFacade.findTradedInstruments>>,
+    ExpectedTradedInstrument[]
   >;
   findTradedInstrumentsParams: AssertExact<
-    Parameters<typeof findTradedInstruments>,
-    Parameters<typeof PrismaTransactions.findTradedInstruments>
+    Parameters<typeof TransactionsFacade.findTradedInstruments>,
+    [string, ProviderId?]
   >;
   findForeignRateDates: AssertExact<
-    Awaited<ReturnType<typeof findForeignRateDates>>,
-    Awaited<ReturnType<typeof PrismaTransactions.findForeignRateDates>>
+    Awaited<ReturnType<typeof TransactionsFacade.findForeignRateDates>>,
+    Map<string, Date[]>
   >;
   findForeignRateDatesParams: AssertExact<
-    Parameters<typeof findForeignRateDates>,
-    Parameters<typeof PrismaTransactions.findForeignRateDates>
+    Parameters<typeof TransactionsFacade.findForeignRateDates>,
+    [string]
+  >;
+  DirectReexportsMatch: AssertExact<
+    [SymbolInput, TransactionRow, TradedInstrument],
+    [ExpectedSymbolInput, ExpectedTransactionRow, ExpectedTradedInstrument]
   >;
 };
 
@@ -231,8 +303,7 @@ const _contractChecks: _VerifyAllContractsPass = {
   SymbolInput: true,
   saveSymbol: true,
   saveSymbolParams: true,
-  findSymbolAssignable: true,
-  findSymbolExactNarrowed: true,
+  findSymbolExact: true,
   findSymbolParams: true,
   findSymbolNames: true,
   findSymbolNamesParams: true,
@@ -241,6 +312,7 @@ const _contractChecks: _VerifyAllContractsPass = {
   saveWithholdingRefundable: true,
   saveWithholdingRefundableParams: true,
   TransactionRow: true,
+  TransactionRowOmitsSequence: true,
   TradedInstrument: true,
   findTransactions: true,
   findTransactionsParams: true,
@@ -252,6 +324,7 @@ const _contractChecks: _VerifyAllContractsPass = {
   findTradedInstrumentsParams: true,
   findForeignRateDates: true,
   findForeignRateDatesParams: true,
+  DirectReexportsMatch: true,
 };
 void _contractChecks;
 

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   type ExportableTransaction,
+  orderCsvRowsForInsert,
   parseTransactions,
+  resolveCsvRowOrder,
   serializeTransactions,
 } from "../csv";
 
@@ -148,5 +150,96 @@ describe("parseTransactions", () => {
     expect(parseOne({ account: `"${name}"` })).toMatchObject({
       accountName: name,
     });
+  });
+});
+
+describe("CSV import row ordering", () => {
+  const dated = (iso: string, id: string) => ({
+    id,
+    transaction: { date: new Date(`${iso}T00:00:00.000Z`) },
+  });
+
+  it("auto-detects multi-day newest-first exports and reverses them for insertion", () => {
+    const exportRows = [
+      dated("2025-01-02", "sell"),
+      dated("2025-01-02", "buy-2"),
+      dated("2025-01-01", "buy-1"),
+    ];
+    expect(resolveCsvRowOrder(exportRows, "auto")).toBe("newest-first");
+    expect(orderCsvRowsForInsert(exportRows, "auto").map((r) => r.id)).toEqual([
+      "buy-1",
+      "buy-2",
+      "sell",
+    ]);
+  });
+
+  it("keeps ordinary chronological and ambiguous same-day files top-to-bottom unless newest-first is requested", () => {
+    const chrono = [
+      dated("2025-01-01", "buy-1"),
+      dated("2025-01-02", "sell"),
+      dated("2025-01-02", "buy-2"),
+    ];
+    expect(resolveCsvRowOrder(chrono, "auto")).toBe("oldest-first");
+    expect(orderCsvRowsForInsert(chrono, "auto").map((r) => r.id)).toEqual([
+      "buy-1",
+      "sell",
+      "buy-2",
+    ]);
+
+    const sameDay = [
+      dated("2025-01-02", "first"),
+      dated("2025-01-02", "second"),
+    ];
+    expect(resolveCsvRowOrder(sameDay, "auto")).toBe("oldest-first");
+    expect(orderCsvRowsForInsert(sameDay, "auto").map((r) => r.id)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(
+      orderCsvRowsForInsert(sameDay, "newest-first").map((r) => r.id),
+    ).toEqual(["second", "first"]);
+  });
+
+  it("flags single-day CSVs with same-symbol BUY and SELL as ambiguous under auto until an explicit direction is given", () => {
+    const trade = (
+      iso: string,
+      type: "BUY" | "SELL",
+      symbol: string,
+      id: string,
+    ) => ({
+      id,
+      transaction: { date: new Date(`${iso}T00:00:00.000Z`), type, symbol },
+    });
+
+    const ambiguousSameDay = [
+      trade("2025-01-02", "BUY", "SAME", "buy-200"),
+      trade("2025-01-02", "SELL", "SAME", "sell-120"),
+      trade("2025-01-02", "BUY", "SAME", "buy-100"),
+    ];
+    expect(resolveCsvRowOrder(ambiguousSameDay, "auto")).toBe("ambiguous");
+    expect(() => orderCsvRowsForInsert(ambiguousSameDay, "auto")).toThrow(
+      /oldest first|newest first/i,
+    );
+    expect(
+      orderCsvRowsForInsert(ambiguousSameDay, "newest-first").map((r) => r.id),
+    ).toEqual(["buy-100", "sell-120", "buy-200"]);
+    expect(
+      orderCsvRowsForInsert(ambiguousSameDay, "oldest-first").map((r) => r.id),
+    ).toEqual(["buy-200", "sell-120", "buy-100"]);
+
+    // Order does not affect cost basis when a single-day file only has BUYs or different symbols.
+    const buyOnlySameDay = [
+      trade("2025-01-02", "BUY", "SAME", "b1"),
+      trade("2025-01-02", "BUY", "SAME", "b2"),
+    ];
+    expect(resolveCsvRowOrder(buyOnlySameDay, "auto")).toBe("oldest-first");
+
+    const differentSymbolsSameDay = [
+      trade("2025-01-02", "BUY", "VT", "b1"),
+      trade("2025-01-02", "SELL", "AAPL", "s1"),
+    ];
+    expect(resolveCsvRowOrder(differentSymbolsSameDay, "auto")).toBe(
+      "oldest-first",
+    );
   });
 });

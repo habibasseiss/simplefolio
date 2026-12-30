@@ -200,6 +200,46 @@ export const symbols = sqliteTable(
   ],
 );
 
+/**
+ * Internal idempotency claims for auto-imported dividend payouts (and their
+ * optional DRIP purchase). Cascading deletion from `transactions(id)` ensures
+ * removing an imported payout releases its claim automatically so a user is
+ * never silently blocked from re-importing a corrected dividend.
+ */
+export const dividendImportEvents = sqliteTable(
+  "dividend_import_events",
+  {
+    eventKey: text("event_key").primaryKey(),
+    provider: text("provider").$type<ProviderId>().notNull(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => accounts.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    symbol: text("symbol").notNull(),
+    exDate: integer("ex_date", { mode: "timestamp_ms" }).notNull(),
+    dividendTransactionId: text("dividend_transaction_id")
+      .notNull()
+      .references(() => transactions.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("dividend_import_events_tx_uidx").on(
+      table.dividendTransactionId,
+    ),
+    index("dividend_import_events_account_symbol_idx").on(
+      table.accountId,
+      table.symbol,
+    ),
+  ],
+);
+
 export const usersRelations = relations(users, ({ many }) => ({
   accounts: many(accounts),
 }));
@@ -210,6 +250,7 @@ export const accountsRelations = relations(accounts, ({ one, many }) => ({
     references: [users.id],
   }),
   transactions: many(transactions),
+  dividendImportEvents: many(dividendImportEvents),
 }));
 
 export const transactionsRelations = relations(transactions, ({ one }) => ({
@@ -217,7 +258,25 @@ export const transactionsRelations = relations(transactions, ({ one }) => ({
     fields: [transactions.accountId],
     references: [accounts.id],
   }),
+  dividendImportEvent: one(dividendImportEvents, {
+    fields: [transactions.id],
+    references: [dividendImportEvents.dividendTransactionId],
+  }),
 }));
+
+export const dividendImportEventsRelations = relations(
+  dividendImportEvents,
+  ({ one }) => ({
+    account: one(accounts, {
+      fields: [dividendImportEvents.accountId],
+      references: [accounts.id],
+    }),
+    dividendTransaction: one(transactions, {
+      fields: [dividendImportEvents.dividendTransactionId],
+      references: [transactions.id],
+    }),
+  }),
+);
 
 export type UserRecord = typeof users.$inferSelect;
 export type NewUserRecord = typeof users.$inferInsert;
@@ -232,3 +291,7 @@ export type FxRateHistoryRecord = typeof fxRateHistory.$inferSelect;
 export type NewFxRateHistoryRecord = typeof fxRateHistory.$inferInsert;
 export type SymbolRecord = typeof symbols.$inferSelect;
 export type NewSymbolRecord = typeof symbols.$inferInsert;
+export type DividendImportEventRecord =
+  typeof dividendImportEvents.$inferSelect;
+export type NewDividendImportEventRecord =
+  typeof dividendImportEvents.$inferInsert;

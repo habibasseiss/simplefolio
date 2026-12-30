@@ -7,9 +7,14 @@ import { SyncButton, toastImportedDividends } from "@/components/sync-button";
 
 export function ImportDividendsButton({ symbol }: { symbol: string }) {
   async function run() {
-    const { inserted, skipped, error } = await importDividendsAction(symbol);
-    if (error) toast.error(error);
-    else toastImportedDividends(inserted, skipped);
+    const { inserted, skipped, warning, error } =
+      await importDividendsAction(symbol);
+    if (error) {
+      toast.error(error);
+    } else if (inserted > 0 || !warning) {
+      toastImportedDividends(inserted, skipped);
+    }
+    if (warning) toast.warning(warning);
   }
 
   return (

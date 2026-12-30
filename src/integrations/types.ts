@@ -14,6 +14,8 @@ export interface Dividend {
   exDate: Date;
   /** Gross amount per share */
   amount: number;
+  /** Optional provider-assigned stable payout identifier. */
+  eventId?: string;
 }
 
 export interface SymbolMatch {

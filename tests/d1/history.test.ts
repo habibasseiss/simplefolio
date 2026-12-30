@@ -23,10 +23,11 @@ import {
   type StoredPriceRow,
   type StoredPriceState,
 } from "@/data/d1/prices";
-import type * as PrismaFxRates from "@/data/fx-rates";
-import type * as PrismaPrices from "@/data/prices";
+import type * as FxRatesFacade from "@/data/fx-rates";
+import type * as PricesFacade from "@/data/prices";
 import { fxRateHistory, priceHistory } from "@/data/schema";
 import { addDays } from "@/domain/dates";
+import type { Instrument, ProviderId } from "@/domain/instrument";
 import type { PricePoint } from "@/domain/portfolio/types";
 import { createLocalD1, type LocalD1Handle } from "./setup";
 
@@ -38,84 +39,129 @@ type AssertExact<A, B> = [A] extends [B]
 
 type PublicShape<T> = { [K in keyof T]: T[K] };
 
-// Compile-time contract parity with existing Prisma history repositories,
-// including Task 1 raw history exports (`findAllPriceHistory`, `findAllFxRates`).
+// Independent, non-circular contract definitions for history repositories.
+type ExpectedStoredPriceRow = {
+  symbol: string;
+  instrumentProvider: ProviderId;
+  date: Date;
+  close: number;
+  currency: string;
+  dividendAdjusted: boolean;
+};
+
+type ExpectedStoredPriceState = {
+  earliestDate: Date;
+  latestDate: Date;
+  needsReload: boolean;
+};
+
+type ExpectedFxRate = {
+  buyRate: number;
+  sellRate: number;
+};
+
+type ExpectedStoredFxRateRow = ExpectedFxRate & {
+  date: Date;
+  currency: string;
+  source: string;
+};
+
+type ExpectedFxRateTableShape = {
+  has(currency: string, date: Date): boolean;
+  find(currency: string, date: Date, lookbackDays?: number): ExpectedFxRate | null;
+};
+
+// Compile-time contract checks verifying the switched history facades against
+// independent domain-anchored contracts (never circularly comparing a facade to itself).
 type ContractChecks = {
-  StoredPriceRow: AssertExact<StoredPriceRow, PrismaPrices.StoredPriceRow>;
-  StoredPriceState: AssertExact<StoredPriceState, PrismaPrices.StoredPriceState>;
+  StoredPriceRow: AssertExact<
+    PricesFacade.StoredPriceRow,
+    ExpectedStoredPriceRow
+  >;
+  StoredPriceState: AssertExact<
+    PricesFacade.StoredPriceState,
+    ExpectedStoredPriceState
+  >;
   findPrices: AssertExact<
-    Awaited<ReturnType<typeof findPrices>>,
-    Awaited<ReturnType<typeof PrismaPrices.findPrices>>
+    Awaited<ReturnType<typeof PricesFacade.findPrices>>,
+    Map<string, PricePoint[]>
   >;
   findPricesParams: AssertExact<
-    Parameters<typeof findPrices>,
-    Parameters<typeof PrismaPrices.findPrices>
+    Parameters<typeof PricesFacade.findPrices>,
+    [readonly Pick<Instrument, "symbol" | "instrumentProvider">[]]
   >;
   findAllPriceHistory: AssertExact<
-    Awaited<ReturnType<typeof findAllPriceHistory>>,
-    Awaited<ReturnType<typeof PrismaPrices.findAllPriceHistory>>
+    Awaited<ReturnType<typeof PricesFacade.findAllPriceHistory>>,
+    ExpectedStoredPriceRow[]
   >;
   findAllPriceHistoryParams: AssertExact<
-    Parameters<typeof findAllPriceHistory>,
-    Parameters<typeof PrismaPrices.findAllPriceHistory>
+    Parameters<typeof PricesFacade.findAllPriceHistory>,
+    []
   >;
   findStoredPriceStates: AssertExact<
-    Awaited<ReturnType<typeof findStoredPriceStates>>,
-    Awaited<ReturnType<typeof PrismaPrices.findStoredPriceStates>>
+    Awaited<ReturnType<typeof PricesFacade.findStoredPriceStates>>,
+    Map<string, ExpectedStoredPriceState>
   >;
   findStoredPriceStatesParams: AssertExact<
-    Parameters<typeof findStoredPriceStates>,
-    Parameters<typeof PrismaPrices.findStoredPriceStates>
+    Parameters<typeof PricesFacade.findStoredPriceStates>,
+    [ProviderId]
   >;
   savePrices: AssertExact<
-    Awaited<ReturnType<typeof savePrices>>,
-    Awaited<ReturnType<typeof PrismaPrices.savePrices>>
+    Awaited<ReturnType<typeof PricesFacade.savePrices>>,
+    number
   >;
   savePricesParams: AssertExact<
-    Parameters<typeof savePrices>,
-    Parameters<typeof PrismaPrices.savePrices>
+    Parameters<typeof PricesFacade.savePrices>,
+    [string, ProviderId, readonly PricePoint[], { replaceAll?: boolean }?]
   >;
-  FxRate: AssertExact<FxRate, PrismaFxRates.FxRate>;
-  StoredFxRateRow: AssertExact<StoredFxRateRow, PrismaFxRates.StoredFxRateRow>;
+  FxRate: AssertExact<FxRatesFacade.FxRate, ExpectedFxRate>;
+  StoredFxRateRow: AssertExact<
+    FxRatesFacade.StoredFxRateRow,
+    ExpectedStoredFxRateRow
+  >;
   FxRateTablePublicShape: AssertExact<
-    PublicShape<FxRateTable>,
-    PublicShape<PrismaFxRates.FxRateTable>
+    PublicShape<FxRatesFacade.FxRateTable>,
+    ExpectedFxRateTableShape
   >;
   FxRateTableCtorParams: AssertExact<
-    ConstructorParameters<typeof FxRateTable>,
-    ConstructorParameters<typeof PrismaFxRates.FxRateTable>
+    ConstructorParameters<typeof FxRatesFacade.FxRateTable>,
+    [Iterable<{ date: Date; currency: string } & ExpectedFxRate>]
   >;
   loadPtaxRatesPublicShape: AssertExact<
-    PublicShape<Awaited<ReturnType<typeof loadPtaxRates>>>,
-    PublicShape<Awaited<ReturnType<typeof PrismaFxRates.loadPtaxRates>>>
+    PublicShape<Awaited<ReturnType<typeof FxRatesFacade.loadPtaxRates>>>,
+    ExpectedFxRateTableShape
   >;
   loadPtaxRatesParams: AssertExact<
-    Parameters<typeof loadPtaxRates>,
-    Parameters<typeof PrismaFxRates.loadPtaxRates>
+    Parameters<typeof FxRatesFacade.loadPtaxRates>,
+    [readonly string[]]
   >;
   findAllFxRates: AssertExact<
-    Awaited<ReturnType<typeof findAllFxRates>>,
-    Awaited<ReturnType<typeof PrismaFxRates.findAllFxRates>>
+    Awaited<ReturnType<typeof FxRatesFacade.findAllFxRates>>,
+    ExpectedStoredFxRateRow[]
   >;
   findAllFxRatesParams: AssertExact<
-    Parameters<typeof findAllFxRates>,
-    Parameters<typeof PrismaFxRates.findAllFxRates>
+    Parameters<typeof FxRatesFacade.findAllFxRates>,
+    []
   >;
   savePtaxRates: AssertExact<
-    Awaited<ReturnType<typeof savePtaxRates>>,
-    Awaited<ReturnType<typeof PrismaFxRates.savePtaxRates>>
+    Awaited<ReturnType<typeof FxRatesFacade.savePtaxRates>>,
+    number
   >;
   savePtaxRatesParams: AssertExact<
-    Parameters<typeof savePtaxRates>,
-    Parameters<typeof PrismaFxRates.savePtaxRates>
+    Parameters<typeof FxRatesFacade.savePtaxRates>,
+    [ReadonlyArray<{ date: Date; currency: string } & ExpectedFxRate>]
   >;
   findPtaxRate: AssertExact<
-    Awaited<ReturnType<typeof findPtaxRate>>,
-    Awaited<ReturnType<typeof PrismaFxRates.findPtaxRate>>
+    Awaited<ReturnType<typeof FxRatesFacade.findPtaxRate>>,
+    ExpectedFxRate | null
   >;
   findPtaxRateParams: AssertExact<
-    Parameters<typeof findPtaxRate>,
-    Parameters<typeof PrismaFxRates.findPtaxRate>
+    Parameters<typeof FxRatesFacade.findPtaxRate>,
+    [string, Date]
+  >;
+  DirectReexportsMatch: AssertExact<
+    [StoredPriceRow, StoredPriceState, FxRate, StoredFxRateRow, PublicShape<FxRateTable>],
+    [ExpectedStoredPriceRow, ExpectedStoredPriceState, ExpectedFxRate, ExpectedStoredFxRateRow, ExpectedFxRateTableShape]
   >;
 };
 
@@ -154,6 +200,7 @@ const _contractChecks: _VerifyAllContractsPass = {
   savePtaxRatesParams: true,
   findPtaxRate: true,
   findPtaxRateParams: true,
+  DirectReexportsMatch: true,
 };
 void _contractChecks;
 

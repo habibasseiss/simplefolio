@@ -1,8 +1,16 @@
-import { createAccount, findAccounts } from "@/data/accounts";
-import { createTransactions } from "@/data/transactions";
+import { findAccounts } from "@/data/accounts";
 import {
+  createTransactions,
+  createTransactionsWithAccounts,
+  type NewImportAccount,
+} from "@/data/transactions";
+import {
+  AMBIGUOUS_CSV_ROW_ORDER_MESSAGE,
   type CsvRow,
+  type CsvRowOrderOption,
+  orderCsvRowsForInsert,
   parseTransactions,
+  resolveCsvRowOrder,
   type ValidCsvRow,
 } from "@/domain/transaction/csv";
 import { mapWithConcurrency } from "@/lib/concurrency";
@@ -25,6 +33,20 @@ export type BatchImportResult = {
   failed: number;
 };
 
+export interface BatchImportOptions {
+  /**
+   * Row ordering direction of the source CSV:
+   * - `"auto"` (default): monotonic multi-day descending files (Simplefolio exports)
+   *   are imported bottom-to-top so ascending sequences preserve recorded order;
+   *   monotonic ascending files import top-to-bottom; files whose dates cannot
+   *   determine direction and contain both BUY and SELL trades for the same symbol
+   *   on the same day require an explicit `"oldest-first"` or `"newest-first"`.
+   * - `"oldest-first"`: always import top-to-bottom.
+   * - `"newest-first"`: always import bottom-to-top (e.g. single-day Simplefolio export).
+   */
+  rowOrder?: CsvRowOrderOption;
+}
+
 const SYMBOL_LOOKUP_CONCURRENCY = 4;
 
 interface ImportAccount {
@@ -33,9 +55,15 @@ interface ImportAccount {
   createdForRow?: number;
 }
 
+interface ResolvedImportAccounts {
+  byKey: Map<string, ImportAccount>;
+  newAccounts: NewImportAccount[];
+}
+
 export async function batchImport(
   userId: string,
   csv: string,
+  options: BatchImportOptions = {},
 ): Promise<BatchImportResult> {
   const { missingColumns, rows } = parseTransactions(csv);
   if (missingColumns.length > 0) {
@@ -50,15 +78,37 @@ export async function batchImport(
   }
 
   const validRows = rows.filter(isValid);
-  let accounts: Map<string, ImportAccount>;
+  if (resolveCsvRowOrder(validRows, options.rowOrder) === "ambiguous") {
+    return toImportResult([
+      {
+        row: 0,
+        status: "error",
+        raw: "",
+        reason: AMBIGUOUS_CSV_ROW_ORDER_MESSAGE,
+      },
+    ]);
+  }
+
+  let resolved: ResolvedImportAccounts;
   try {
-    accounts = await resolveAccounts(userId, validRows);
-    await createTransactions(
-      validRows.map(({ accountName, transaction }) => ({
+    resolved = await planImportAccounts(userId, validRows);
+    const orderedRows = orderCsvRowsForInsert(validRows, options.rowOrder);
+    const transactionsToInsert = orderedRows.map(
+      ({ accountName, transaction }) => ({
         ...transaction,
-        accountId: accounts.get(accountKey(accountName))!.id,
-      })),
+        accountId: resolved.byKey.get(accountKey(accountName))!.id,
+      }),
     );
+
+    if (resolved.newAccounts.length > 0) {
+      await createTransactionsWithAccounts({
+        userId,
+        newAccounts: resolved.newAccounts,
+        transactions: transactionsToInsert,
+      });
+    } else if (transactionsToInsert.length > 0) {
+      await createTransactions(transactionsToInsert);
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : "Unknown error";
     return toImportResult(
@@ -71,7 +121,7 @@ export async function batchImport(
   return toImportResult(
     rows.map((row) => {
       if (!isValid(row)) return toError(row);
-      const account = accounts.get(accountKey(row.accountName))!;
+      const account = resolved.byKey.get(accountKey(row.accountName))!;
       return {
         row: row.row,
         status: "ok",
@@ -109,28 +159,30 @@ function accountKey(name: string): string {
   return name.toLowerCase();
 }
 
-/** The account of every row by key, creating the ones that do not exist. */
-async function resolveAccounts(
+/**
+ * Resolves existing account IDs and allocates IDs for any new accounts before
+ * composing the single atomic database batch.
+ */
+async function planImportAccounts(
   userId: string,
   rows: readonly ValidCsvRow[],
-): Promise<Map<string, ImportAccount>> {
-  const accounts = new Map<string, ImportAccount>();
-  if (rows.length === 0) return accounts;
+): Promise<ResolvedImportAccounts> {
+  const byKey = new Map<string, ImportAccount>();
+  const newAccounts: NewImportAccount[] = [];
+  if (rows.length === 0) return { byKey, newAccounts };
 
   for (const { id, name } of await findAccounts(userId)) {
     const key = accountKey(name);
-    if (!accounts.has(key)) accounts.set(key, { id, name });
+    if (!byKey.has(key)) byKey.set(key, { id, name });
   }
   for (const { row, accountName, currency } of rows) {
     const key = accountKey(accountName);
-    if (accounts.has(key)) continue;
-    const { id, name } = await createAccount(userId, {
-      name: accountName,
-      currency,
-    });
-    accounts.set(key, { id, name, createdForRow: row });
+    if (byKey.has(key)) continue;
+    const id = crypto.randomUUID();
+    newAccounts.push({ id, name: accountName, currency });
+    byKey.set(key, { id, name: accountName, createdForRow: row });
   }
-  return accounts;
+  return { byKey, newAccounts };
 }
 
 async function registerInstruments(rows: readonly ValidCsvRow[]) {

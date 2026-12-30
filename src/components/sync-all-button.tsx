@@ -9,6 +9,7 @@ import type { SyncReport } from "@/services/sync";
 async function run(toastId?: string | number) {
   const report = await syncAllAction();
   const problems = describeProblems(report);
+  const warnings = describeWarnings(report);
   const changes = describeChanges(report);
 
   if (problems.length > 0) {
@@ -18,11 +19,29 @@ async function run(toastId?: string | number) {
       `${problems.join(" · ")}. ${summary}.`,
       toastId,
     );
+    if (warnings.length > 0) {
+      toast.warning("Dividend import warnings", {
+        description: warnings.join(" · "),
+      });
+    }
+  } else if (warnings.length > 0) {
+    const summary = changes || "Everything else is already up to date";
+    toast.warning("Sync completed with warnings", {
+      id: toastId,
+      description: `${warnings.join(" · ")}. ${summary}.`,
+    });
   } else {
     toast.success(changes || "Everything is already up to date", {
       id: toastId,
     });
   }
+}
+
+function describeWarnings(report: SyncReport): string[] {
+  const { dividends } = report;
+  if ("error" in dividends || !dividends.warnings?.length) return [];
+  const symbols = dividends.warnings.map(({ symbol }) => symbol).join(", ");
+  return [`Dividends: skipped unverified historical payouts for ${symbols}`];
 }
 
 function describeProblems(report: SyncReport): string[] {

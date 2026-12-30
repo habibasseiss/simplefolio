@@ -1,6 +1,9 @@
-import { createAccount, findAccounts } from "@/data/accounts";
+import { findAccounts } from "@/data/accounts";
 import { saveSymbol } from "@/data/symbols";
-import { createTransactions } from "@/data/transactions";
+import {
+  createTransactions,
+  createTransactionsWithAccounts,
+} from "@/data/transactions";
 import { fetchSymbolInfo } from "@/integrations/yahoo";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { batchImport } from "../import";
@@ -22,9 +25,9 @@ describe("batchImport", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(findAccounts).mockResolvedValue([account("acc-1", "Schwab")]);
-    vi.mocked(createAccount).mockImplementation(
-      (async (_userId: string, { name }: { name: string }) =>
-        account(`new-${name}`, name)) as unknown as typeof createAccount,
+    vi.mocked(createTransactions).mockImplementation(async (rows) => rows.length);
+    vi.mocked(createTransactionsWithAccounts).mockImplementation(
+      async ({ transactions }) => transactions.length,
     );
     vi.mocked(fetchSymbolInfo).mockResolvedValue({
       name: "Vanguard",
@@ -52,7 +55,7 @@ describe("batchImport", () => {
       ),
     );
 
-    expect(createAccount).not.toHaveBeenCalled();
+    expect(createTransactionsWithAccounts).not.toHaveBeenCalled();
     expect(findAccounts).toHaveBeenCalledTimes(1);
     expect(createTransactions).toHaveBeenCalledTimes(1);
     expect(createTransactions).toHaveBeenCalledWith([
@@ -68,7 +71,7 @@ describe("batchImport", () => {
     expect(result.results[0]).toMatchObject({ account: "Schwab" });
   });
 
-  it("creates each new account once and flags its first row", async () => {
+  it("batches each new account once with its transactions and flags its first row", async () => {
     const { results } = await batchImport(
       "user-1",
       toCsv(
@@ -76,14 +79,68 @@ describe("batchImport", () => {
         "BUY,VT,,2025-01-02,1,EUR,10,0,DEGIRO",
       ),
     );
-    expect(createAccount).toHaveBeenCalledExactlyOnceWith("user-1", {
-      name: "Degiro",
-      currency: "EUR",
-    });
+    expect(createTransactions).not.toHaveBeenCalled();
+    expect(createTransactionsWithAccounts).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(createTransactionsWithAccounts).mock.calls[0][0];
+    expect(call.userId).toBe("user-1");
+    expect(call.newAccounts).toEqual([
+      { id: expect.any(String), name: "Degiro", currency: "EUR" },
+    ]);
+    expect(call.transactions).toEqual([
+      expect.objectContaining({ accountId: call.newAccounts[0].id }),
+      expect.objectContaining({ accountId: call.newAccounts[0].id }),
+    ]);
     expect(results).toMatchObject([
       { created: true, account: "Degiro" },
       { created: false, account: "Degiro" },
     ]);
+  });
+
+  it("reverses multi-day newest-first exports and honors explicit rowOrder for same-day files", async () => {
+    await batchImport(
+      "user-1",
+      toCsv(
+        "SELL,ACME,,2025-01-02,10,USD,160,0,Schwab",
+        "BUY,ACME,,2025-01-02,10,USD,150,0,Schwab",
+        "BUY,ACME,,2025-01-01,10,USD,100,0,Schwab",
+      ),
+    );
+    expect(
+      vi
+        .mocked(createTransactions)
+        .mock.calls[0][0].map((tx) => `${tx.type}@${tx.unitPrice}`),
+    ).toEqual(["BUY@100", "BUY@150", "SELL@160"]);
+
+    vi.mocked(createTransactions).mockClear();
+    // Ambiguous same-day BUY+SELL CSV must require explicit rowOrder under "auto" without touching the DB.
+    const ambiguousResult = await batchImport(
+      "user-1",
+      toCsv(
+        "SELL,ACME,,2025-01-02,10,USD,160,0,Schwab",
+        "BUY,ACME,,2025-01-02,10,USD,150,0,Schwab",
+      ),
+    );
+    expect(ambiguousResult).toMatchObject({ imported: 0, failed: 1 });
+    expect(ambiguousResult.results[0]).toMatchObject({
+      row: 0,
+      status: "error",
+      reason: expect.stringMatching(/oldest first|newest first/i),
+    });
+    expect(createTransactions).not.toHaveBeenCalled();
+
+    await batchImport(
+      "user-1",
+      toCsv(
+        "SELL,ACME,,2025-01-02,10,USD,160,0,Schwab",
+        "BUY,ACME,,2025-01-02,10,USD,150,0,Schwab",
+      ),
+      { rowOrder: "newest-first" },
+    );
+    expect(
+      vi
+        .mocked(createTransactions)
+        .mock.calls[0][0].map((tx) => `${tx.type}@${tx.unitPrice}`),
+    ).toEqual(["BUY@150", "SELL@160"]);
   });
 
   it("marks the valid rows as errors when the write fails", async () => {
