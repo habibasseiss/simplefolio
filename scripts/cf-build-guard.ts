@@ -1,10 +1,15 @@
-import { spawnSync } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { MigrationError } from "./migration/shared";
+import { buildEnv, gitEnv } from "./ops/child-env";
 
 const ALLOWED_ENV_FILENAMES = new Set([".env.example", ".dev.vars.example"]);
 const NEXT_ENV_REQUIRED_MODES = ["production", "development", "test"] as const;
 const EXTRA_CHECK_DIRS = ["workers/sync", "workers/tesouro"] as const;
+/** Inside `.open-next` but outside what is uploaded. */
+const BUILD_STAMP = "simplefolio-build.json";
 
 export function isDisallowedEnvFilename(filename: string): boolean {
   if (ALLOWED_ENV_FILENAMES.has(filename)) return false;
@@ -180,24 +185,45 @@ export async function assertCleanOpenNextOutput(
   }
 }
 
+/** The checked-out commit, or nothing if the tree differs from it. */
+function committedHead(projectDir: string): string | undefined {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: projectDir, env: gitEnv(), stdio: ["ignore", "pipe", "ignore"] })
+      .toString()
+      .trim();
+  try {
+    return git("status", "--porcelain") ? undefined : git("rev-parse", "HEAD");
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runGuardedCfBuild(
   projectDir: string,
   extraArgs: readonly string[] = [],
 ): Promise<void> {
+  const stampPath = join(projectDir, ".open-next", BUILD_STAMP);
+  await rm(stampPath, { force: true });
   await assertNoLocalEnvFiles(projectDir);
+  // Extra arguments can package an older `.next` or another configuration, so
+  // such a build is never stamped for --prebuilt.
+  const commit = extraArgs.length === 0 ? committedHead(projectDir) : undefined;
 
   const openNextBin = resolve(
     projectDir,
     "node_modules/.bin/opennextjs-cloudflare",
   );
-  const result = spawnSync(openNextBin, ["build", ...extraArgs], {
-    cwd: projectDir,
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
-    },
-  });
+  const home = await mkdtemp(join(tmpdir(), "simplefolio-build-home-"));
+  let result;
+  try {
+    result = spawnSync(openNextBin, ["build", ...extraArgs], {
+      cwd: projectDir,
+      stdio: "inherit",
+      env: buildEnv(home),
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 
   if (result.error) {
     throw result.error;
@@ -209,6 +235,30 @@ export async function runGuardedCfBuild(
   }
 
   await assertCleanOpenNextOutput(join(projectDir, ".open-next"));
+  if (commit && committedHead(projectDir) === commit) {
+    await writeFile(stampPath, JSON.stringify({ commit }));
+  }
+}
+
+/**
+ * For a deploy that does not build: `.open-next` must be a verified build of
+ * the clean commit that is checked out.
+ */
+export async function assertVerifiedBuild(projectDir: string): Promise<void> {
+  const openNextDir = join(projectDir, ".open-next");
+  let built: unknown;
+  try {
+    built = JSON.parse(await readFile(join(openNextDir, BUILD_STAMP), "utf8")).commit;
+  } catch {
+    built = undefined;
+  }
+  if (!built || built !== committedHead(projectDir)) {
+    throw new MigrationError(
+      ".open-next is not a build of this clean commit. Run npm run cf:build, then deploy again.",
+      2,
+    );
+  }
+  await assertCleanOpenNextOutput(openNextDir);
 }
 
 async function main() {

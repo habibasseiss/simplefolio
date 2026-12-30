@@ -100,6 +100,7 @@ describe("deploy CLI", () => {
   };
   const steps: DeploySteps = {
     build: step("build"),
+    verifyBuild: step("verify"),
     assertCommitted: step("committed"),
     databaseId: async () => (calls.push("info"), remoteId),
     migrate: step("migrate"),

@@ -103,7 +103,7 @@ describe("encrypted backup", () => {
     expect([".simplefolio-offsite", ...readdirSync(out)].sort()).toEqual(readdirSync(offsite).sort());
     const manifest = JSON.parse(readFileSync(cutover, "utf8"));
     expect(manifest.createdAt).toBe("2026-03-01T00:00:00.000Z");
-    expect(manifest.tables.transactions.count).toBe(20);
+    expect(openBackup(cutover, parseKey(KEY)).tables.transactions.count).toBe(20);
     const sealed = readFileSync(join(out, manifest.file));
     expect(sealed.includes("tx-05-acme")).toBe(false);
     expect(sealed.includes("CREATE TABLE")).toBe(false);

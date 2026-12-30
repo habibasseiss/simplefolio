@@ -60,15 +60,32 @@ Never deploy an existing `.open-next`.
 # Check only: no remote call, nothing written.
 npm run deploy:staging -- --database-id <uuid>
 
-# Deploy.
+# Build first, in a shell that has no Cloudflare token or other secret.
+npm run cf:build
+
+# Deploy that build.
 export CLOUDFLARE_ACCOUNT_ID=<account id>
-npm run deploy:staging -- --database-id <uuid> --apply --confirm simplefolio-staging
+read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+npm run deploy:staging -- --database-id <uuid> --apply --confirm simplefolio-staging --prebuilt
 ```
+
+`--prebuilt` refuses unless `.open-next` is a verified build of the clean commit
+that is checked out. CI builds and deploys this way. Without it, `--apply`
+builds by itself. A `cf:build` given any extra argument (`--skipNextBuild`,
+`--openNextConfigPath`, ...) is never accepted: rebuild without arguments.
+
+**What the isolation covers.** The build inherits only `PATH`, `TMPDIR`, `LANG`
+and `CI`, with an empty temporary `HOME`, so it gets no token, key or stored
+Wrangler login through its environment. Wrangler and OpenNext get the
+Cloudflare credentials and proxy settings only. This is not a sandbox: build
+code runs as your user and can still read files by absolute path, and, on
+Linux, the environment of a parent process. Building first without the token
+removes the second risk; a hostile dependency needs a separate user or machine.
 
 `--apply` does, stopping at the first failure:
 
 1. refuse uncommitted changes and env files, and a frozen or rolled-back app
-   (see below); build with the clean-build guard;
+   (see below); build with the clean-build guard, or verify it with `--prebuilt`;
 2. check that the account's D1 with the configured name has the expected UUID;
 3. apply pending migrations (equivalent to
    `npx wrangler d1 migrations apply DB --env <env> --remote`);
@@ -408,9 +425,21 @@ shown by a publisher run on Cloudflare.
 ## 4. Backups
 
 `npm run backup:d1` exports D1, encrypts it (gzip, AES-256-GCM) and writes
-`<env>-<timestamp>.sql.gz.enc` plus `.manifest.json`, with the UUID, Time
-Travel bookmark, migration ledger and per-table counts and hashes. It reads the
-copy back before reporting success.
+`<env>-<timestamp>.sql.gz.enc` plus `.manifest.json`. The plaintext manifest
+holds the environment, database name and UUID, time, Time Travel bookmark and
+migration ledger, and the encryption authenticates it. Per-table counts and
+hashes are inside the encrypted file. The command reads the copy back before
+reporting success.
+
+**Backup formats.** This release writes format 2 and reads formats 1 and 2.
+An older checkout cannot read format 2 (it fails with `ZodError`), so restore
+with this release or a later one. Format 1 manifests expose unkeyed hashes of
+every table, which lets someone holding one test guesses about small tables.
+They cannot be edited, because the manifest is authenticated. Keep them as
+private as the key allows; once a newer backup is verified and no rollback
+needs the old one, delete its manifest and `.enc` file from both `--out` and
+`--offsite`, and from any other copy. Retention pruning also removes them in
+time.
 
 ```bash
 export BACKUP_ENCRYPTION_KEY=...   # openssl rand -hex 32, kept off both disks
@@ -436,6 +465,19 @@ npm run backup:d1 -- --env production \
 
 Run it from an owner-controlled machine. Example crontab line, with the
 variables in a file only that user can read:
+
+`cron` starts with a minimal `PATH`, which lacks a Node installed by nvm, and
+sourcing a file passes on only what it exports. `backup.env` (`chmod 600`):
+
+```bash
+export PATH="$HOME/.nvm/versions/node/<version>/bin:$PATH"
+export BACKUP_ENCRYPTION_KEY=<64 hex characters>
+export CLOUDFLARE_ACCOUNT_ID=<account id>
+export CLOUDFLARE_API_TOKEN=<token>
+```
+
+Run the line once by hand under `env -i HOME="$HOME" sh -c '...'` to prove that
+it needs nothing from your login shell.
 
 ```cron
 30 3 * * * . $HOME/.config/simplefolio/backup.env && cd $HOME/simplefolio-ops && npm run backup:d1 -- --env production --out /srv/simplefolio-backups --offsite /mnt/offsite/simplefolio --prune
@@ -543,13 +585,24 @@ npm run rollback:delta -- --before <cutover manifest> --after <frozen manifest> 
 
 Both backups must come from the same environment. It applies creations, edits
 and deletions in one transaction, and commits only if all six tables equal the
-cutover backup before and the frozen D1 after. `private/delta` holds plaintext
-financial data: delete it once reconciled. Handle by hand, when it says so:
+cutover backup before and the frozen D1 after. Handle by hand, when it says so:
 
 - dividend claim rows (PostgreSQL has no table for them), so check the old
   sync cannot import those dividends again;
 - new rows with identical date and creation time, whose order PostgreSQL does
   not keep.
+
+`private/delta/delta.json` holds plaintext financial rows, also after a dry run
+or a failed apply. Once the hand reconciliation above is finished or abandoned,
+remove it and clear the target URL:
+
+```bash
+rm -rf private/delta
+unset ROLLBACK_TARGET_URL
+```
+
+Also delete any copy made of it (editor swap files, snapshots, synced folders).
+`rm` does not scrub the disk, so `private/` belongs on an encrypted one.
 
 Then repeat the parity capture comparison and switch only when it passes. If
 reconciliation is incomplete, stay in maintenance. Never redirect to a stale
@@ -707,10 +760,14 @@ new is serving, so that is restarting the old app and exactly one cron.
    publication", with `--env production`). Do not run the plain deploy that
    section ends with.
 
-8. Make the **first deployment, frozen**:
+8. Make the **first deployment, frozen**. Unset the token that step 5
+   exported, build, then deploy that build:
 
    ```bash
-   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --maintenance
+   unset CLOUDFLARE_API_TOKEN
+   npm run cf:build
+   read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --maintenance --prebuilt
    ```
 
 9. Still frozen:
@@ -733,8 +790,11 @@ new is serving, so that is restarting the old app and exactly one cron.
     rollback A no longer applies (use B).
 
     ```bash
+    unset CLOUDFLARE_API_TOKEN
+    npm run cf:build
+    read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
     date -u +%Y-%m-%dT%H:%M:%SZ
-    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze
+    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze --prebuilt
     ```
 
     Schedules stay disabled until their own gates pass. Unfreezing also enables

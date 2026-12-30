@@ -136,6 +136,7 @@ describe("maintenance freeze and rollback", () => {
   const step = (name: string) => async () => void calls.push(name);
   const steps: DeploySteps = {
     build: step("build"),
+    verifyBuild: step("verify"),
     assertCommitted: step("committed"),
     databaseId: async () => (calls.push("info"), STAGING_ID),
     migrate: step("migrate"),
@@ -273,6 +274,7 @@ describe("a freeze during a deploy", () => {
     const step = (name: string) => async () => void calls.push(name);
     const steps: DeploySteps = {
       build: async () => void (await hooks.build?.()),
+      verifyBuild: step("verify"),
       assertCommitted: step("committed"),
       databaseId: async () => STAGING_ID,
       migrate: step("migrate"),
@@ -398,7 +400,7 @@ describe("rollback database binding", () => {
       env: variables,
       projectDir: scratch,
       steps: {
-        build: unused, assertCommitted: unused, databaseId: unused, migrate: unused, deployPublisher: unused,
+        build: unused, verifyBuild: unused, assertCommitted: unused, databaseId: unused, migrate: unused, deployPublisher: unused,
         activeRelease: unused, deployApp: unused, deploySync: unused, liveState: unused, freeze: unused,
         rollback,
         rollbackDatabases: async () => deployed,

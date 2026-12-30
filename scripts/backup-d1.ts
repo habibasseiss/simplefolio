@@ -224,17 +224,16 @@ export async function runBackupCli(
     const snapshot = readDump(sql);
     const stem = backupStem(source.environment, createdAt);
     const header: BackupHeader = {
-      format: 1,
+      format: 2,
       environment: source.environment,
       databaseName: source.databaseName,
       databaseId: source.databaseId,
       createdAt: createdAt.toISOString(),
       bookmark,
       migrations: snapshot.migrations,
-      tables: digests(snapshot.tables),
       file: `${stem}.sql.gz.enc`,
     };
-    const sealed = seal(sql, header, key);
+    const sealed = seal({ sql, tables: digests(snapshot.tables) }, header, key);
     const sealedPath = join(out, header.file);
     const manifestPath = join(out, `${stem}.manifest.json`);
     // Never overwrite; the manifest goes last, so a partial backup is not listed.

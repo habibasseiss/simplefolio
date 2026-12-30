@@ -3,7 +3,10 @@
  * configuration and prints the steps; nothing remote is contacted.
  *
  * Usage: npm run deploy:staging -- --database-id <uuid>
- *        [--apply --confirm simplefolio-staging [--maintenance | --unfreeze]]
+ *        [--apply --confirm simplefolio-staging [--maintenance | --unfreeze] [--prebuilt]]
+ *
+ * --prebuilt deploys what `npm run cf:build` made from this commit, so the
+ * build can run where no Cloudflare token exists.
  *
  * Incident modes, with no build, migration, R2 or checkout requirement:
  *        ... --apply --confirm simplefolio-staging --freeze
@@ -16,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { tesouroManifestSchema } from "../src/integrations/tesouro/manifest";
-import { assertNoLocalEnvFiles, runGuardedCfBuild } from "./cf-build-guard";
+import { assertNoLocalEnvFiles, assertVerifiedBuild, runGuardedCfBuild } from "./cf-build-guard";
 import {
   isMainModule,
   MigrationError,
@@ -24,6 +27,7 @@ import {
   runCli,
 } from "./migration/shared";
 import { applyMigrations, createIsolatedProject, runWrangler } from "./migration/wrangler";
+import { deployToolEnv, gitEnv } from "./ops/child-env";
 import { createCloudflareApi, type LiveState } from "./ops/cloudflare-api";
 import {
   checkEnvironment,
@@ -40,6 +44,7 @@ import {
 
 export interface DeploySteps {
   build(): Promise<void>;
+  verifyBuild(): Promise<void>;
   assertCommitted(): Promise<void>;
   databaseId(target: EnvironmentTarget): Promise<string | undefined>;
   migrate(target: EnvironmentTarget): Promise<void>;
@@ -115,32 +120,38 @@ function api() {
   return createCloudflareApi({ accountId, token });
 }
 
-function run(bin: string, args: string[]): Promise<void> {
-  return new Promise((done, fail) => {
-    const child = spawn(resolve(REPO_ROOT, "node_modules/.bin", bin), args, {
-      cwd: REPO_ROOT,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
-        // Stops `wrangler deploy` from handing a private Worker to OpenNext.
-        ...(bin === "wrangler" ? { OPEN_NEXT_DEPLOY: "true" } : {}),
-      },
-    });
-    child.once("error", fail);
-    child.once("close", (code) =>
-      code === 0
-        ? done()
-        : fail(new MigrationError(`${bin} ${args[0]} failed.`)),
-    );
-  });
+/** Runs a deploy tool with only the Cloudflare credentials. */
+async function withToolEnv<T>(action: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  const logs = mkdtempSync(join(tmpdir(), "simplefolio-deploy-logs-"));
+  try {
+    return await action(deployToolEnv(logs));
+  } finally {
+    rmSync(logs, { recursive: true, force: true });
+  }
 }
 
-async function output(command: string, args: string[]): Promise<string> {
-  const { stdout } = await promisify(execFile)(command, args, {
-    cwd: REPO_ROOT,
-    env: { ...process.env, CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" },
-  });
+function run(bin: string, args: string[]): Promise<void> {
+  return withToolEnv(
+    (env) =>
+      new Promise((done, fail) => {
+        const child = spawn(resolve(REPO_ROOT, "node_modules/.bin", bin), args, {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          // Stops `wrangler deploy` from handing a private Worker to OpenNext.
+          env: { ...env, ...(bin === "wrangler" ? { OPEN_NEXT_DEPLOY: "true" } : {}) },
+        });
+        child.once("error", fail);
+        child.once("close", (code) =>
+          code === 0
+            ? done()
+            : fail(new MigrationError(`${bin} ${args[0]} failed.`)),
+        );
+      }),
+  );
+}
+
+async function output(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout } = await promisify(execFile)(command, args, { cwd: REPO_ROOT, env });
   return stdout;
 }
 
@@ -148,8 +159,9 @@ const wranglerBin = resolve(REPO_ROOT, "node_modules/.bin/wrangler");
 
 const realSteps: DeploySteps = {
   build: () => runGuardedCfBuild(REPO_ROOT),
+  verifyBuild: () => assertVerifiedBuild(REPO_ROOT),
   async assertCommitted() {
-    if ((await output("git", ["status", "--porcelain"])).trim()) {
+    if ((await output("git", ["status", "--porcelain"], gitEnv())).trim()) {
       throw new MigrationError("Deploy only from a clean, committed checkout.", 2);
     }
   },
@@ -163,11 +175,13 @@ const realSteps: DeploySteps = {
     const dir = mkdtempSync(join(tmpdir(), "simplefolio-release-"));
     try {
       const file = join(dir, "active.json");
-      await output(wranglerBin, [
-        "r2", "object", "get", `${target.bucketName}/active.json`,
-        "--remote", "--file", file,
-        "--config", CONFIG_PATHS.publisher, "--env", target.env,
-      ]);
+      await withToolEnv((env) =>
+        output(wranglerBin, [
+          "r2", "object", "get", `${target.bucketName}/active.json`,
+          "--remote", "--file", file,
+          "--config", CONFIG_PATHS.publisher, "--env", target.env,
+        ], env),
+      );
       return JSON.parse(readFileSync(file, "utf8"));
     } catch {
       return undefined;
@@ -212,7 +226,7 @@ function parseArgs(argv: readonly string[]) {
   const flags = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (["--apply", "--maintenance", "--unfreeze", "--freeze", "--external-freeze-verified"].includes(arg)) {
+    if (["--apply", "--maintenance", "--unfreeze", "--freeze", "--external-freeze-verified", "--prebuilt"].includes(arg)) {
       flags.add(arg);
     } else if (["--env", "--database-id", "--confirm", "--rollback"].includes(arg)) {
       const value = argv[++i];
@@ -310,7 +324,7 @@ export async function runDeployCli(
     if (!flags.has("--apply")) {
       console.log(
         `Configuration for ${target.env} is consistent. Nothing was deployed.\n` +
-          `Steps with --apply --confirm ${target.appName}: clean build, verify D1 ${target.databaseName}, ` +
+          `Steps with --apply --confirm ${target.appName}: clean build (or --prebuilt), verify D1 ${target.databaseName}, ` +
           `apply migrations, deploy ${target.publisherName}, require ${target.bucketName}/active.json, ` +
           `deploy ${target.appName}, deploy ${target.syncName}. Schedules stay disabled.`,
       );
@@ -331,7 +345,7 @@ export async function runDeployCli(
     await assertNoLocalEnvFiles(projectDir);
     await steps.assertCommitted();
     const atStart = await assertNotHeld();
-    await steps.build();
+    await (flags.has("--prebuilt") ? steps.verifyBuild() : steps.build());
     if ((await steps.databaseId(target)) !== target.databaseId) {
       throw new MigrationError(
         `The account's ${target.databaseName} database does not have the expected UUID.`,

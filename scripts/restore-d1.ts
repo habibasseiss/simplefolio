@@ -98,7 +98,7 @@ export async function runRestoreCli(
     if (target.kind === "remote" && !args.confirmInactive) {
       throw new MigrationError("Pass --confirm-inactive once nothing serves or writes to this database.", 2);
     }
-    const { manifest, snapshot } = openBackup(resolve(args.from), key);
+    const { manifest, snapshot, tables } = openBackup(resolve(args.from), key);
     console.log(
       `Backup of ${manifest.environment} database ${manifest.databaseName}, taken ${manifest.createdAt}.`,
     );
@@ -132,7 +132,7 @@ export async function runRestoreCli(
       await assertMigratedTarget(d1.binding);
       await writeSnapshot(d1.binding, snapshot);
       const restored = digests(await readTables(d1.binding));
-      if (JSON.stringify(restored) !== JSON.stringify(manifest.tables)) {
+      if (JSON.stringify(restored) !== JSON.stringify(tables)) {
         throw new MigrationError("Restored rows differ from the backup. Discard this database.");
       }
       const orphans = await d1.binding.prepare("PRAGMA foreign_key_check").all();
@@ -147,7 +147,7 @@ export async function runRestoreCli(
       throw new MigrationError("integrity_check failed on the restored database.");
     }
     for (const table of BACKUP_TABLES) {
-      console.log(`${table}: ${manifest.tables[table].count} rows restored and matched`);
+      console.log(`${table}: ${tables[table].count} rows restored and matched`);
     }
     console.log(
       `Recoverable to ${manifest.createdAt}. Restore took ${((Date.now() - started) / 1000).toFixed(1)} s.`,

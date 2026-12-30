@@ -1,6 +1,10 @@
 /**
  * The encrypted D1 backup: a `wrangler d1 export` dump, gzipped and sealed with
  * AES-256-GCM, plus a plaintext manifest that the seal authenticates.
+ *
+ * Format 2, the one written, seals the per-table counts and hashes with the
+ * dump: an unkeyed hash of a small table can be guessed offline. Format 1 kept
+ * them in the manifest and is still read.
  */
 import {
   createCipheriv,
@@ -28,8 +32,13 @@ export interface Snapshot {
   tables: Record<BackupTable, BackupRow[]>;
 }
 
-const manifestSchema = z.strictObject({
-  format: z.literal(1),
+const tablesSchema = z.record(
+  z.string(),
+  z.strictObject({ count: z.number().int().nonnegative(), sha256: z.string() }),
+);
+export type TableDigests = z.infer<typeof tablesSchema>;
+
+const fields = {
   environment: z.enum(["staging", "production", "local"]),
   databaseName: z.string().min(1),
   databaseId: z.string().nullable(),
@@ -37,15 +46,17 @@ const manifestSchema = z.strictObject({
   createdAt: z.iso.datetime(),
   bookmark: z.string().nullable(),
   migrations: z.array(z.string()),
-  tables: z.record(
-    z.string(),
-    z.strictObject({ count: z.number().int().nonnegative(), sha256: z.string() }),
-  ),
   file: z.string().regex(/^[A-Za-z0-9-]+\.sql\.gz\.enc$/),
   cipherSha256: z.string().regex(/^[a-f0-9]{64}$/),
-});
+};
+const manifestSchema = z.discriminatedUnion("format", [
+  z.strictObject({ format: z.literal(1), ...fields, tables: tablesSchema }),
+  z.strictObject({ format: z.literal(2), ...fields }),
+]);
+const contentsSchema = z.strictObject({ sql: z.string(), tables: tablesSchema });
+export type BackupContents = z.infer<typeof contentsSchema>;
 export type BackupManifest = z.infer<typeof manifestSchema>;
-export type BackupHeader = Omit<BackupManifest, "cipherSha256">;
+export type BackupHeader = Omit<Extract<BackupManifest, { format: 2 }>, "cipherSha256">;
 
 const MAGIC = Buffer.from("SFBK1");
 
@@ -106,21 +117,21 @@ export function digest(rows: readonly BackupRow[]) {
   return { count: rows.length, sha256: sha256(JSON.stringify(values)) };
 }
 
-export function digests(tables: Snapshot["tables"]): BackupHeader["tables"] {
+export function digests(tables: Snapshot["tables"]): TableDigests {
   return Object.fromEntries(BACKUP_TABLES.map((name) => [name, digest(tables[name])]));
 }
 
-const aad = (header: BackupHeader) => Buffer.from(JSON.stringify(canonicalizeJson(header)));
+const aad = (header: object) => Buffer.from(JSON.stringify(canonicalizeJson(header)));
 
-export function seal(sql: string, header: BackupHeader, key: Buffer): Buffer {
+export function seal(contents: BackupContents, header: BackupHeader, key: Buffer): Buffer {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(aad(header));
-  const body = Buffer.concat([cipher.update(gzipSync(sql)), cipher.final()]);
+  const body = Buffer.concat([cipher.update(gzipSync(JSON.stringify(contents))), cipher.final()]);
   return Buffer.concat([MAGIC, iv, body, cipher.getAuthTag()]);
 }
 
-export function unseal(sealed: Buffer, header: BackupHeader, key: Buffer): string {
+function unseal(sealed: Buffer, header: object, key: Buffer): string {
   try {
     if (!sealed.subarray(0, 5).equals(MAGIC)) throw new Error("magic");
     const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(5, 17));
@@ -135,23 +146,28 @@ export function unseal(sealed: Buffer, header: BackupHeader, key: Buffer): strin
   }
 }
 
-/** Reads, authenticates and re-checks one backup. */
+/** Reads, authenticates and re-checks one backup, of either format. */
 export function openBackup(
   manifestPath: string,
   key: Buffer,
-): { manifest: BackupManifest; snapshot: Snapshot } {
+): { manifest: BackupManifest; snapshot: Snapshot; tables: TableDigests } {
   const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
   const sealed = readFileSync(join(dirname(manifestPath), manifest.file));
   if (sha256(sealed) !== manifest.cipherSha256) {
     throw new MigrationError("The backup file does not match its manifest.");
   }
-  const header: BackupHeader & { cipherSha256?: string } = { ...manifest };
+  const header: Record<string, unknown> = { ...manifest };
   delete header.cipherSha256;
-  const snapshot = readDump(unseal(sealed, header, key));
-  if (JSON.stringify(digests(snapshot.tables)) !== JSON.stringify(manifest.tables)) {
-    throw new MigrationError("The backup's rows do not match its manifest.");
+  const text = unseal(sealed, header, key);
+  const { sql, tables } =
+    manifest.format === 1
+      ? { sql: text, tables: manifest.tables }
+      : contentsSchema.parse(JSON.parse(text));
+  const snapshot = readDump(sql);
+  if (JSON.stringify(digests(snapshot.tables)) !== JSON.stringify(tables)) {
+    throw new MigrationError("The backup's rows do not match its recorded hashes.");
   }
-  return { manifest, snapshot };
+  return { manifest, snapshot, tables };
 }
 
 export function backupStem(environment: string, createdAt: Date): string {
