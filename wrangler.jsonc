@@ -17,5 +17,13 @@
       "binding": "WORKER_SELF_REFERENCE",
       "service": "simplefolio"
     }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "simplefolio",
+      "migrations_dir": "migrations",
+      "migrations_pattern": "migrations/*.sql"
+    }
   ]
 }
