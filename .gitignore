@@ -49,3 +49,17 @@ next-env.d.ts
 
 # playwright
 /.playwright-mcp
+
+# parity snapshots, database dumps, and private migration artifacts
+/parity-snapshots/
+/.parity-out/
+/private/
+/backups/
+parity-snapshot.json
+parity-provider-inputs.json
+snapshot.json
+provider-inputs.json
+*.parity-snapshot.json
+*.dump
+*.pgdump
+*.sql.gz

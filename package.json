@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "parity:capture": "jiti scripts/parity/capture.ts",
+    "parity:compare": "jiti scripts/parity/compare.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.8.0",
@@ -47,6 +49,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "eslint": "^9.39.4",
     "eslint-config-next": "16.2.2",
+    "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
     "shadcn": "^4.7.0",
     "tailwindcss": "^4.2.2",

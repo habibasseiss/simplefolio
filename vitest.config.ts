@@ -29,6 +29,15 @@ export default defineConfig({
           setupFiles: ["./vitest.setup.ts"],
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          name: "parity",
+          environment: "node",
+          globals: true,
+          include: ["tests/parity/**/*.test.ts"],
+        },
+      },
     ],
   },
 });

@@ -21,6 +21,35 @@ export async function findPrices(
   return Map.groupBy(rows, (row) => row.symbol);
 }
 
+export interface StoredPriceRow {
+  symbol: string;
+  instrumentProvider: ProviderId;
+  date: Date;
+  close: number;
+  currency: string;
+  dividendAdjusted: boolean;
+}
+
+/** All stored price history rows in deterministic natural-key order. */
+export async function findAllPriceHistory(): Promise<StoredPriceRow[]> {
+  const rows = await prisma.priceHistory.findMany({
+    orderBy: [
+      { symbol: "asc" },
+      { instrumentProvider: "asc" },
+      { date: "asc" },
+    ],
+    select: {
+      symbol: true,
+      instrumentProvider: true,
+      date: true,
+      close: true,
+      currency: true,
+      dividendAdjusted: true,
+    },
+  });
+  return rows as StoredPriceRow[];
+}
+
 export interface StoredPriceState {
   earliestDate: Date;
   latestDate: Date;

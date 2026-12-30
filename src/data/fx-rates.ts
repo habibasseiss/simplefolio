@@ -6,6 +6,12 @@ export interface FxRate {
   sellRate: number;
 }
 
+export interface StoredFxRateRow extends FxRate {
+  date: Date;
+  currency: string;
+  source: string;
+}
+
 /** Official closing rates against BRL, looked up by date. */
 export class FxRateTable {
   private readonly rates = new Map<string, FxRate>();
@@ -47,6 +53,20 @@ export async function loadPtaxRates(
       select: { date: true, currency: true, buyRate: true, sellRate: true },
     }),
   );
+}
+
+/** All stored FX rate history rows in deterministic natural-key order. */
+export async function findAllFxRates(): Promise<StoredFxRateRow[]> {
+  return prisma.fxRateHistory.findMany({
+    orderBy: [{ source: "asc" }, { currency: "asc" }, { date: "asc" }],
+    select: {
+      date: true,
+      currency: true,
+      source: true,
+      buyRate: true,
+      sellRate: true,
+    },
+  });
 }
 
 /** Stores new PTAX rates; dates that already have one are left alone. */
