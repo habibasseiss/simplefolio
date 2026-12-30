@@ -38,6 +38,15 @@ export default defineConfig({
           include: ["tests/parity/**/*.test.ts"],
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          name: "smoke",
+          environment: "node",
+          globals: true,
+          include: ["tests/smoke/**/*.test.ts"],
+        },
+      },
     ],
   },
 });

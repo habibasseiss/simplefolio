@@ -1,0 +1,16 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "simplefolio-provider-probe",
+  "main": "probe-worker.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Temporary no-route Worker for private provider egress probing only.
+  // Never assign public routes, workers.dev subdomains, or preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  // yahoo-finance2@3.14.1 pulls in @deno/shim-deno, whose mainModule.js reads __dirname at module init.
+  // Next.js/Turbopack replaces __dirname statically; standalone Wrangler ESM bundles need this define.
+  "define": {
+    "__dirname": "\"/\""
+  }
+}

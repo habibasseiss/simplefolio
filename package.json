@@ -2,6 +2,9 @@
   "name": "simplefolio",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -12,16 +15,21 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "parity:capture": "jiti scripts/parity/capture.ts",
-    "parity:compare": "jiti scripts/parity/compare.ts"
+    "parity:compare": "jiti scripts/parity/compare.ts",
+    "cf:build": "opennextjs-cloudflare build",
+    "preview": "opennextjs-cloudflare preview",
+    "cf:typegen": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types --env-interface CloudflareEnv --include-main-module=false cloudflare-env.d.ts",
+    "smoke:providers": "jiti tests/smoke/providers.ts"
   },
   "dependencies": {
+    "@opennextjs/cloudflare": "1.21.2",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dotenv": "^17.4.2",
     "lucide-react": "^1.16.0",
-    "next": "16.2.2",
+    "next": "16.5.3",
     "next-themes": "^0.4.6",
     "pg": "^8.20.0",
     "postcss": "^8.5.14",
@@ -33,7 +41,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "tw-animate-css": "^1.4.0",
-    "yahoo-finance2": "^3.14.1",
+    "yahoo-finance2": "4.1.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -48,12 +56,13 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.2",
     "eslint": "^9.39.4",
-    "eslint-config-next": "16.2.2",
+    "eslint-config-next": "16.5.3",
     "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
     "shadcn": "^4.7.0",
     "tailwindcss": "^4.2.2",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.6"
+    "vitest": "^4.1.6",
+    "wrangler": "4.177.0"
   }
 }

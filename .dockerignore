@@ -1,8 +1,13 @@
 .git
 node_modules
 .next
+.open-next
+.wrangler
+**/.wrangler
 .env
 .env.*
+.dev.vars*
+**/.dev.vars*
 prisma/*.db
 dev.db
 *.tsbuildinfo
