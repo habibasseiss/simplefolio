@@ -20,8 +20,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { exportDump, runBackupCli } from "../../scripts/backup-d1";
 import { assertVerifiedBuild, runGuardedCfBuild } from "../../scripts/cf-build-guard";
 import { runDeployCli, type DeploySteps } from "../../scripts/deploy";
-import { applyMigrations } from "../../scripts/migration/wrangler";
-import { canonicalizeJson } from "../../scripts/parity/compare";
+import { applyMigrations } from "../../scripts/ops/wrangler";
+import { canonicalizeJson } from "../../scripts/ops/shared";
 import { openBackup, parseKey, seal, sha256 } from "../../scripts/ops/backup-format";
 import { deployToolEnv, gitEnv } from "../../scripts/ops/child-env";
 import { runRestoreCli } from "../../scripts/restore-d1";
@@ -35,7 +35,6 @@ const SECRET_NAMES = [
   "BACKUP_ENCRYPTION_KEY",
   "CRON_SECRET",
   "DATABASE_URL",
-  "MIGRATION_SOURCE_URL",
   "NODE_AUTH_TOKEN",
   "GITHUB_TOKEN",
   "NPM_CONFIG__AUTH",

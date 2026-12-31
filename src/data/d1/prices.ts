@@ -157,7 +157,7 @@ export async function savePrices(
 ): Promise<number> {
   if (points.length === 0) return 0;
 
-  // Deduplicate repeated input dates (last wins), matching the Prisma contract.
+  // Deduplicate repeated input dates (last wins).
   const byDate = new Map(points.map((point) => [point.date.getTime(), point]));
   const rows = [...byDate.values()].map(({ date, close, currency }) => ({
     symbol,

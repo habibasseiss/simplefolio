@@ -7,7 +7,7 @@ import {
   createIsolatedProject,
   withSanitizedEnv,
   type IsolatedProject,
-} from "../../scripts/migration/wrangler";
+} from "../../scripts/ops/wrangler";
 import { fetchTesouroBonds } from "@/integrations/tesouro/client";
 import { tesouroPrices } from "@/integrations/tesouro/provider";
 import {
@@ -274,32 +274,24 @@ describe("Tesouro R2 ingestion and reader (isolated Miniflare R2)", () => {
     });
   });
 
-  it("works through fetchTesouroBonds with NAS API completely offline (TESOURO_DIRETO_API_URL unset)", async () => {
-    const prevApiUrl = process.env.TESOURO_DIRETO_API_URL;
-    delete process.env.TESOURO_DIRETO_API_URL;
-    try {
-      const now = new Date("2025-12-02T16:00:00.000Z");
-      await refreshTesouro(makeEnv(bucket), now, {
-        fetchImpl: makeCsvFetch(SAMPLE_TESOURO_CSV_DAY2),
-        sleep: async () => {},
-      });
+  it("works through fetchTesouroBonds from the published release", async () => {
+    const now = new Date("2025-12-02T16:00:00.000Z");
+    await refreshTesouro(makeEnv(bucket), now, {
+      fetchImpl: makeCsvFetch(SAMPLE_TESOURO_CSV_DAY2),
+      sleep: async () => {},
+    });
 
-      setTestTesouroBucketResolver(() => bucket);
-      setTestTesouroNow(() => now);
+    setTestTesouroBucketResolver(() => bucket);
+    setTestTesouroNow(() => now);
 
-      const res = await fetchTesouroBonds({
-        title: "Tesouro IPCA+ 2035",
-        type: "compra",
-        history: true,
-        fromDate: "2025-12-01",
-      });
-      expect(res.data).toEqual(EXPECTED_SIBLING_HISTORY_IPCA_PLUS_DAY2.data);
-      expect(res.meta.stale).toBe(false);
-    } finally {
-      if (prevApiUrl !== undefined) {
-        process.env.TESOURO_DIRETO_API_URL = prevApiUrl;
-      }
-    }
+    const res = await fetchTesouroBonds({
+      title: "Tesouro IPCA+ 2035",
+      type: "compra",
+      history: true,
+      fromDate: "2025-12-01",
+    });
+    expect(res.data).toEqual(EXPECTED_SIBLING_HISTORY_IPCA_PLUS_DAY2.data);
+    expect(res.meta.stale).toBe(false);
   });
 
   it("reads active.json only once per lookup", async () => {

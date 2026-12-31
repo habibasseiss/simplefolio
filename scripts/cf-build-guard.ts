@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { MigrationError } from "./migration/shared";
+import { OpsError } from "./ops/shared";
 import { buildEnv, gitEnv } from "./ops/child-env";
 
 const ALLOWED_ENV_FILENAMES = new Set([".env.example", ".dev.vars.example"]);
@@ -253,7 +253,7 @@ export async function assertVerifiedBuild(projectDir: string): Promise<void> {
     built = undefined;
   }
   if (!built || built !== committedHead(projectDir)) {
-    throw new MigrationError(
+    throw new OpsError(
       ".open-next is not a build of this clean commit. Run npm run cf:build, then deploy again.",
       2,
     );

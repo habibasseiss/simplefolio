@@ -14,7 +14,7 @@ import type { TransactionType } from "@/domain/transaction/transaction.types";
 
 /**
  * Generates consistent opaque text IDs for new records in both Node.js and
- * Cloudflare Workers (`workerd`). Existing imported IDs (e.g. Prisma CUIDs)
+ * Cloudflare Workers (`workerd`). Existing imported IDs (e.g. CUIDs)
  * are preserved verbatim whenever explicitly supplied.
  */
 export function createId(): string {

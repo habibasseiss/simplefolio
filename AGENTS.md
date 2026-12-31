@@ -1,7 +1,8 @@
 # Simplefolio
 
 Self-hosted, single-user portfolio tracker: Next.js 16 (App Router), React 19,
-Prisma 7 with PostgreSQL, Tailwind 4, Recharts.
+Drizzle ORM with Cloudflare D1, Tailwind 4, Recharts. Deployed on Cloudflare
+Workers through OpenNext.
 
 ## Portfolio queries
 
@@ -25,10 +26,9 @@ a `.codegraph/` index in the repo root):
 ## Documentation tools
 
 Use these when they are available; otherwise read the installed types and docs
-in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
+in `node_modules`. Don't rely on memory for Next.js 16, Drizzle or Wrangler.
 
 - `next-devtools-mcp`: call `init` before working on Next.js code.
-- `prisma-mcp-server`: use it for schema and migration work.
 
 ## Architecture
 
@@ -37,7 +37,7 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
 | `app/`, `components/` | Rendering and routes | `services`, `actions`, `data` reads, live lookups from `integrations` (quotes, search), `domain`, `lib` |
 | `actions/` | Thin `"use server"` wrappers: validate, call a service, revalidate | `services`, `data`, `domain`, `lib` |
 | `services/` | Use cases: portfolio, FX, sync, import, tax report | `data`, `integrations`, `domain`, `lib` |
-| `data/` | The only code that uses Prisma | `domain`, `lib` |
+| `data/` | The only code that uses Drizzle | `domain`, `lib` |
 | `integrations/` | Yahoo, Tesouro and PTAX clients; no database | `domain`, `lib` |
 | `domain/` | Pure calculations and Zod schemas; no I/O | `domain` |
 | `lib/` | Formatting, environment, small helpers | `domain`, `lib` |
@@ -48,7 +48,6 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
   positions, prices or rates in a page.
 - `skills/simplefolio/SKILL.md` documents `/api/agent/*`. Update it whenever a
   filter or field changes.
-- `src/generated/` is Prisma output. Never edit it.
 
 ## Rules that keep the numbers right
 
@@ -84,13 +83,13 @@ in `node_modules`. Don't rely on memory for Next.js 16 or Prisma 7.
 | `npm run dev` | Development server |
 | `npm run typecheck`, `npm run lint`, `npm test` | Run all three before finishing |
 | `npx vitest run src/domain` | One group of tests |
-| `npx prisma migrate dev --name <name>` | Create a migration after a schema change |
-| `npx prisma generate` | Regenerate the client |
+| `npm run test:d1`, `npm run test:workerd` | Database and Worker runtime tests |
+| `npx drizzle-kit generate --name <name>` | Create a migration after a schema change |
+| `npx wrangler d1 migrations apply DB --local` | Apply migrations to the local database |
 
 - `npm run test:integration` asserts figures from the owner's own database. It
   fails on any other database; don't change its expected values to make it pass.
-- Never run `prisma migrate reset` or `db push` on a database you did not
-  create for testing.
+- Never write to a remote D1 (`--remote`) unless the user asks for it.
 
 ## Tests
 

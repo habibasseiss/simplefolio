@@ -1,10 +1,10 @@
 # Scheduled Sync Worker (`simplefolio-sync`) & Deploy-Time Access Runbook
 
-Private scheduled Cloudflare Worker that triggers Simplefolio's daily sync (`POST /api/cron/sync`) through a private Worker-to-Worker service binding (`APP` -> `simplefolio`), plus the deploy-time security, Access, secret-store, maintenance-mode, and monitoring runbook.
+Private scheduled Cloudflare Worker that triggers Simplefolio's daily sync (`POST /api/cron/sync`) through a private Worker-to-Worker service binding (`APP` -> `simplefolio`), plus the deploy-time security, Access, secret-store, and monitoring runbook.
 
-> **Status — Pre-Cutover Gates Not Yet Executed**
+> **Status**
 >
-> Everything below under **Cloudflare Access Policies**, **Secret Provisioning**, **Staging Verification**, and **Monitoring / Missed-Run Alerts** documents **pre-cutover gates** to execute during staging and deployment. The production D1 database, R2 bucket and Tesouro publisher (schedule disabled) exist; neither the app nor the sync Worker is deployed, and no secret, Access policy or schedule has been set up from this repository (`docs/cloudflare-operations.md`, status).
+> The **Cloudflare Access Policies**, **Secret Provisioning**, **Staging Verification** and **Monitoring / Missed-Run Alerts** sections below are operator steps. No schedule is committed, and this repository does not record which of those steps have been done.
 
 ---
 
@@ -15,14 +15,14 @@ Private scheduled Cloudflare Worker that triggers Simplefolio's daily sync (`POS
   - `workers/tesouro/wrangler.jsonc`: `workers_dev: false`, `preview_urls: false`, no `routes`, and no `fetch` handler in `workers/tesouro/index.ts`.
 - **No alternate domains or preview URLs on the app Worker**:
   - `wrangler.jsonc`: `workers_dev: false`, `preview_urls: false`, and no public custom domain bound until Access policies are verified on staging.
-- **Both schedules disabled before cutover**:
-  - `workers/sync/wrangler.jsonc`: `"triggers": { "crons": [] }` (target post-cutover schedule: `0 0 * * *` UTC).
-  - `workers/tesouro/wrangler.jsonc`: `"triggers": { "crons": [] }` (target post-cutover schedule: `15 12,14,16,18,20,22 * * MON-FRI`).
+- **Both schedules disabled**:
+  - `workers/sync/wrangler.jsonc`: `"triggers": { "crons": [] }` (target schedule: `0 0 * * *` UTC).
+  - `workers/tesouro/wrangler.jsonc`: `"triggers": { "crons": [] }` (target schedule: `15 12,14,16,18,20,22 * * MON-FRI`).
 - **Least privilege**:
   - `simplefolio-sync` holds **no D1 or R2 bindings**. It only holds the `APP` service binding and `CRON_SECRET`.
 - **Defense-in-depth for `/api/cron/sync`**:
   - `src/proxy.ts` validates ingress once on the original incoming request (before Next.js / OpenNext rewrite host/URL or synthesize `x-forwarded-*` headers), rejecting any request carrying Cloudflare edge/Access/proxy/browser headers (`cf-ray`, `cf-connecting-ip`, `cf-access-*`, `x-forwarded-for`, `x-forwarded-host`, `x-forwarded-proto`, `origin`, `cookie`, etc.), mismatched `Host`, or non-internal hostnames (with `CRON_INTERNAL_ONLY="true"` in `wrangler.jsonc`, ONLY `https://cron.simplefolio.internal` is accepted) with HTTP `403` **even if a valid `Authorization: Bearer <CRON_SECRET>` is supplied**.
-  - `src/app/api/cron/sync/route.ts` enforces maintenance mode (`503`) and constant-time SHA-256 Bearer secret verification (`401`) on requests that pass the proxy boundary.
+  - `src/app/api/cron/sync/route.ts` enforces constant-time SHA-256 Bearer secret verification (`401`) on requests that pass the proxy boundary.
 - **Enforced clean build guard (`scripts/cf-build-guard.ts`)**:
   - `npm run cf:build` runs `scripts/cf-build-guard.ts`, which **fails closed** before building if any local `.env*` or `.dev.vars*` file (other than `.env.example` / `.dev.vars.example`) exists in the repo root or worker directories, and **fails closed** after building if `.open-next` contains any copied `.env*`/`.dev.vars*` file or any non-empty object in `.open-next/cloudflare/next-env.mjs`.
   - Run `npm run cf:build:verify` before any deploy to re-verify `.open-next` is clean. Never deploy an `.open-next` directory built from a workspace containing local `.env*` or `.dev.vars*` files.
@@ -96,7 +96,6 @@ Use **distinct secrets per environment** (staging vs production). Never commit s
 2. **Non-secret app `vars` in `wrangler.jsonc`** (already configured with existing semantics):
    - `CURRENCIES`: `"USD,BRL"` (first entry is default display currency)
    - `NRA_TAX`: `"0.30"` (non-US resident dividend withholding tax rate)
-   - `MAINTENANCE_MODE`: `"true"` in production, the safe default until cutover is accepted (`--unfreeze` overrides it); `"false"` elsewhere
    - `CRON_INTERNAL_ONLY`: `"true"` (enforce service-binding-only cron ingress)
 3. **Agent Access Service Token credentials**:
    - Store `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, and `SIMPLEFOLIO_ACCESS_HOST` **only** on the agent client machine.
@@ -104,28 +103,9 @@ Use **distinct secrets per environment** (staging vs production). Never commit s
 
 ---
 
-## 4. Temporary Maintenance Mode (Cutover Write Freeze)
+## 4. Pre-Cutover Gate — Monitoring, Partial-Failure & Missed-Run Alerts
 
-Used during the Task 11 migration window to freeze mutations while keeping authenticated reads online:
-
-1. **Enable**: `npm run deploy:<env> -- --apply --confirm simplefolio-<env> --freeze`
-   from a local checkout (`docs/cloudflare-operations.md`, section 2, which also
-   covers stopping and draining the sync).
-   - `src/proxy.ts` immediately denies all mutating HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`), including Server Action `POST`s and `POST /api/cron/sync`, with HTTP `503`, `Retry-After: 300`, and `X-Maintenance-Mode: active`.
-   - Mutating Server Actions and `POST /api/cron/sync` also check `MAINTENANCE_MODE` directly as defense-in-depth.
-   - Authenticated `GET`/`HEAD` requests (dashboard, accounts, reports, `/api/agent/*`, `/api/export/transactions`) remain available.
-2. **Verify**:
-   ```bash
-   SMOKE_ACCESS_URL="https://<host>" npm run smoke:access -- --expect-maintenance
-   ```
-   Confirm an attempted edit is rejected (`503`) and D1 row counts remain unchanged.
-3. **Disable post-cutover**: deploy with `--unfreeze`.
-
----
-
-## 5. Pre-Cutover Gate — Monitoring, Partial-Failure & Missed-Run Alerts
-
-### 5.1 Sync Execution Semantics & Structured Logs
+### 4.1 Sync Execution Semantics & Structured Logs
 `POST /api/cron/sync` preserves the exact step order (`prices` -> `dividends` -> `PTAX rates` -> `FX snapshot backfill`), continues later steps after step or item errors, keeps Task 6 dividend replay protection active for both manual and scheduled sync, calls `revalidatePath("/", "layout")` after writes, and emits structured JSON logs with secret redaction:
 
 | `status` | Meaning | `simplefolio-sync` behavior | Log level |
@@ -135,7 +115,7 @@ Used during the Task 11 migration window to freeze mutations while keeping authe
 | `partial` | 1–3 steps failed OR any step returned non-empty `errors` (`prices.errors`, `dividends.errors`, `ptaxSync.errors`) | Logs counts, duration, sanitized `failures` & `warnings`; throws `ScheduledSyncError` (`status: "partial"`) | `console.error` |
 | `failed` | All 4 steps failed OR missing/wrong secret, HTTP error, or non-`SyncReport` response | Logs sanitized failure; throws `ScheduledSyncError` (`status: "failed"`) | `console.error` |
 
-### 5.2 Alert Configuration (Pre-Cutover Gate — Provision Before Enabling Cron)
+### 4.2 Alert Configuration (Pre-Cutover Gate — Provision Before Enabling Cron)
 1. **Partial & Total Failure Alerts**:
    - Because `simplefolio-sync` throws `ScheduledSyncError` on `partial` and `failed` runs, Cloudflare Workers marks the Cron Trigger execution as errored.
    - Enable Workers Logs / Observability (or a Tail Worker) and configure Cloudflare Notifications to alert the owner on:
@@ -148,7 +128,7 @@ Used during the Task 11 migration window to freeze mutations while keeping authe
 
 ---
 
-## 6. Pre-Cutover Gate — Staging Verification Checklist
+## 5. Pre-Cutover Gate — Staging Verification Checklist
 
 Complete every gate on synthetic staging **before** attaching owner data or enabling `"crons": ["0 0 * * *"]`:
 
@@ -176,11 +156,10 @@ Complete every gate on synthetic staging **before** attaching owner data or enab
     --alternate-url "https://simplefolio-tesouro-ingest-<env>.<subdomain>.workers.dev"
   ```
   Verify: no anonymous portfolio payload, no agent access to UI/Server Actions/export/cron, public cron denied even with valid Bearer + spoofed headers, owner allowed on UI/export/`/api/agent/*`, no shared caching headers, alternate URLs disabled.
-- [ ] **Maintenance mode verified on staging**: enable `MAINTENANCE_MODE="true"`, confirm rejected edit (`503`) + unchanged D1 row counts + working authenticated reads, then restore `"false"`.
 - [ ] **Full staging sync exercised twice back-to-back** with the private trigger (`docs/cloudflare-operations.md`, section 3.1):
   - Verify internal service-binding call succeeds (`status: "ok"` or expected `"warning"`).
   - Verify idempotency on second run (no duplicate dividends/DRIP buys).
   - Verify fresh UI/API views immediately reflect scheduled writes (`revalidatePath("/", "layout")`) and manual `Sync All` / `Clear Cache` revalidation works.
   - Inspect Cloudflare Workers telemetry for **D1 query counts**, **CPU time**, **wall-clock duration**, and **subrequest budgets** against plan limits.
 - [ ] **Alerting verified**: confirm partial-failure alert and missed-run dead-man's-switch alert both deliver notifications.
-- [ ] **Enable post-cutover schedules** only after cutover completes: set `"crons": ["0 0 * * *"]` under `env.production` in `workers/sync/wrangler.jsonc` (and Tesouro schedule per `workers/tesouro/README.md`).
+- [ ] **Enable schedules** only after the other items pass: set `"crons": ["0 0 * * *"]` under `env.production` in `workers/sync/wrangler.jsonc` (and Tesouro schedule per `workers/tesouro/README.md`).

@@ -184,7 +184,7 @@ function isDatabaseQueryError(error: unknown): boolean {
     return true;
   }
   const name = readSafeErrorName(error);
-  if (/drizzle|sqlite|d1|prisma|database/i.test(name)) {
+  if (/drizzle|sqlite|d1|database/i.test(name)) {
     return true;
   }
   if (error instanceof Error && looksLikeSqlOrDrizzleText(error.message)) {

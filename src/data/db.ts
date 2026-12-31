@@ -21,8 +21,7 @@ export function createDatabase(binding: D1Database): Database {
 }
 
 /**
- * Registers a test-only / local-parity-only D1 binding resolver so tests and
- * local parity capture can inject an isolated Miniflare D1 database without
+ * Registers a test-only D1 binding resolver so tests can inject an isolated Miniflare D1 database without
  * relying on a live Cloudflare Worker request context.
  */
 export function setTestDbResolver(resolver: D1BindingResolver | null): void {

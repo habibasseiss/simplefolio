@@ -1,11 +1,11 @@
 /**
- * Resolves and opens the D1 destination. Local is a Miniflare state directory;
+ * Resolves and opens a D1 database. Local is a Miniflare state directory;
  * remote needs an explicit environment and a matching database UUID.
  */
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { MigrationError, REPO_ROOT } from "./shared";
+import { OpsError, REPO_ROOT } from "./shared";
 import { createIsolatedProject, d1Binding, withSanitizedEnv } from "./wrangler";
 
 export const WRANGLER_CONFIG_PATH = resolve(REPO_ROOT, "wrangler.jsonc");
@@ -19,7 +19,6 @@ export interface TargetArgs {
   env?: string;
   databaseId?: string;
   confirmInactive: boolean;
-  tieOrder?: string;
 }
 
 export type Target =
@@ -32,12 +31,10 @@ const VALUE_FLAGS: Record<string, keyof TargetArgs> = {
   "--persist-to": "persistTo",
   "--env": "env",
   "--database-id": "databaseId",
-  "--tie-order": "tieOrder",
 };
 
 export function parseTargetArgs(
   argv: readonly string[],
-  { requireFrom = true } = {},
 ): TargetArgs & { from: string } {
   const args: Record<string, string | boolean> = { confirmInactive: false };
   for (let i = 0; i < argv.length; i++) {
@@ -48,14 +45,14 @@ export function parseTargetArgs(
     const key = VALUE_FLAGS[argv[i]];
     const value = argv[++i];
     if (!key || !value || value.startsWith("--")) {
-      throw new MigrationError("Unknown argument or missing value.", 2);
+      throw new OpsError("Unknown argument or missing value.", 2);
     }
     args[key] = value;
   }
   if (args.target !== "local" && args.target !== "remote") {
-    throw new MigrationError("Pass --target local or --target remote.", 2);
+    throw new OpsError("Pass --target local or --target remote.", 2);
   }
-  if (requireFrom && !args.from) throw new MigrationError("Pass --from <export dir>.", 2);
+  if (!args.from) throw new OpsError("Pass --from <backup manifest>.", 2);
   return args as unknown as TargetArgs & { from: string };
 }
 
@@ -84,11 +81,11 @@ export async function resolveTarget(
 
   if (args.target === "local") {
     if (args.env || args.databaseId) {
-      throw new MigrationError("--env and --database-id are remote only.", 2);
+      throw new OpsError("--env and --database-id are remote only.", 2);
     }
     const db = dbOf(readConfig(configPath).d1_databases);
     if (!db?.database_name) {
-      throw new MigrationError('The config has no "DB" D1 binding.', 2);
+      throw new OpsError('The config has no "DB" D1 binding.', 2);
     }
     return {
       kind: "local",
@@ -99,24 +96,24 @@ export async function resolveTarget(
   }
 
   if (args.persistTo) {
-    throw new MigrationError("--persist-to is local only.", 2);
+    throw new OpsError("--persist-to is local only.", 2);
   }
   if (!args.env) {
-    throw new MigrationError("A remote target requires --env <name>.", 2);
+    throw new OpsError("A remote target requires --env <name>.", 2);
   }
   if (!args.databaseId) {
-    throw new MigrationError("A remote target requires --database-id <uuid>.", 2);
+    throw new OpsError("A remote target requires --database-id <uuid>.", 2);
   }
   const environment = readConfig(configPath).env?.[args.env];
   const db = dbOf(environment?.d1_databases);
   if (!db?.database_name || !db.database_id) {
-    throw new MigrationError(
+    throw new OpsError(
       'That environment has no "DB" D1 database with a database_id.',
       2,
     );
   }
   if (db.database_id !== args.databaseId) {
-    throw new MigrationError(
+    throw new OpsError(
       "--database-id does not match the environment's database.",
       2,
     );
@@ -140,10 +137,7 @@ export interface OpenedD1 {
  */
 export async function openD1(target: Target): Promise<OpenedD1> {
   if (target.kind === "local" && !existsSync(join(target.persistTo, "v3/d1"))) {
-    throw new MigrationError(
-      "No local D1 state there. Run npm run migration:prepare first.",
-      2,
-    );
+    throw new OpsError("No local D1 state there.", 2);
   }
   const remote = target.kind === "remote";
   const project = createIsolatedProject(d1Binding({ ...target, remote }));

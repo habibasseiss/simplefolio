@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
-import { createIsolatedProject, withSanitizedEnv, type IsolatedProject } from "../../scripts/migration/wrangler";
+import { createIsolatedProject, withSanitizedEnv, type IsolatedProject } from "../../scripts/ops/wrangler";
 import { rollbackRelease } from "../../scripts/rollback-tesouro";
 import { queryTesouroBondsFromBucket } from "@/integrations/tesouro/storage";
 import { refreshTesouro } from "../../workers/tesouro/ingest";

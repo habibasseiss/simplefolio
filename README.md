@@ -1,6 +1,6 @@
 # Simplefolio
 
-A self-hosted personal wealth management app built with Next.js, Prisma, and PostgreSQL. Track investment accounts, transactions, dividends, and portfolio value over time.
+A self-hosted personal wealth management app built with Next.js and deployed on Cloudflare Workers. Track investment accounts, transactions, dividends, and portfolio value over time.
 
 ## Features
 
@@ -62,17 +62,16 @@ Pages and actions call use cases in `services/`, which combine pure calculations
 ## Tech stack
 
 - [Next.js 16](https://nextjs.org) (App Router, React Server Components)
-- [Prisma 7](https://www.prisma.io) with PostgreSQL
+- [Cloudflare Workers](https://developers.cloudflare.com/workers/) through [OpenNext](https://opennext.js.org/cloudflare)
+- [Cloudflare D1](https://developers.cloudflare.com/d1/) with [Drizzle ORM](https://orm.drizzle.team), and R2 for Tesouro data
 - [Tailwind CSS v4](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com)
 - [Recharts](https://recharts.org) for charts
-- [Docker Compose](https://docs.docker.com/compose) for local Postgres and production deployment
 
 ---
 
 ## Prerequisites
 
-- [Node.js 22+](https://nodejs.org)
-- [Docker](https://www.docker.com) (required for the PostgreSQL database)
+- [Node.js 22.19+](https://nodejs.org)
 
 ---
 
@@ -84,35 +83,22 @@ Pages and actions call use cases in `services/`, which combine pure calculations
 npm install
 ```
 
-### 2. Start the database
-
-```bash
-docker compose up db -d
-```
-
-This starts a PostgreSQL 17 container with data persisted in a named Docker volume. It also exposes port `5432` on your host so Prisma can reach it directly.
-
-### 3. Configure environment
+### 2. Configure environment
 
 ```bash
 cp .env.example .env
 ```
 
-The default `.env.example` already contains the correct connection string for the local Docker database:
-
-```
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/simplefolio
-```
-
-### 4. Run migrations and generate the Prisma client
+### 3. Create the local database
 
 ```bash
-npx prisma migrate dev
+npx wrangler d1 migrations apply DB --local
 ```
 
-On first run this applies the `init` migration and generates the Prisma client.
+This applies `migrations/` to a local D1 under `.wrangler/state`. No Cloudflare
+account is needed.
 
-### 5. Start the dev server
+### 4. Start the dev server
 
 ```bash
 npm run dev
@@ -122,29 +108,10 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ---
 
-## Docker (production-style)
+## Deployment
 
-Runs the full stack — Next.js app + PostgreSQL — in containers.
-
-```bash
-docker compose up --build
-```
-
-- The app is available at [http://localhost:3005](http://localhost:3005).
-- On startup the container automatically runs `prisma migrate deploy` to apply any pending migrations before serving traffic.
-- Database data is persisted in a Docker volume (`postgres_data`).
-
-To stop and remove containers (volume is preserved):
-
-```bash
-docker compose down
-```
-
-To also wipe all data:
-
-```bash
-docker compose down -v
-```
+See [Cloudflare operations](docs/cloudflare-operations.md) for deployment,
+backup, restore and rollback.
 
 ---
 
@@ -171,39 +138,27 @@ Like the app's pages, these endpoints have no login. Anyone who can reach the ap
 
 ## Database migrations
 
-This project uses PostgreSQL in all environments, so the same migrations apply everywhere.
+The schema is `src/data/schema.ts`; its migrations are in `migrations/`.
 
-### Making a schema change
-
-1. Edit `prisma/schema.prisma`.
-2. Generate and apply the migration locally:
+1. Edit the schema.
+2. Generate the migration and review the SQL:
 
 ```bash
-npx prisma migrate dev --name describe_your_change
+npx drizzle-kit generate --name describe_your_change
 ```
 
-3. Commit the new migration file created inside `prisma/migrations/`.
-4. The next `docker compose up --build` will apply it automatically via `prisma migrate deploy`.
-
-### Useful Prisma commands
-
-```bash
-npx prisma migrate dev              # apply pending migrations + generate client
-npx prisma migrate dev --name <x>  # create a new named migration
-npx prisma migrate reset            # drop and recreate the DB (dev only, loses data)
-npx prisma studio                   # open the Prisma data browser GUI
-npx prisma generate                 # regenerate the client without touching the DB
-```
+3. Apply it locally with `npx wrangler d1 migrations apply DB --local`.
+4. Commit the schema and the new files in `migrations/`. A deploy applies
+   pending migrations to the remote database.
 
 ---
 
 ## Project structure
 
 ```
-prisma/
-  schema.prisma        # Database schema (PostgreSQL)
-  migrations/          # Migration history (committed to git)
-  seed.ts              # Seeds a default user on first run
+migrations/            # D1 migrations (committed to git)
+scripts/               # Deploy, backup, restore and rollback
+workers/               # Scheduled sync and Tesouro ingestion Workers
 src/
   app/                 # Next.js App Router pages
     (app)/
@@ -215,7 +170,7 @@ src/
   actions/             # Server Actions: validate, call a service, revalidate
   components/          # UI components
   services/            # Use cases: portfolio, sync, import, tax report
-  data/                # Database queries (the only code using Prisma)
+  data/                # Database queries (the only code using Drizzle)
   integrations/        # Yahoo Finance, Tesouro Direto and PTAX clients
   domain/              # Pure calculations and validation schemas
   lib/                 # Formatting, environment and small helpers
@@ -225,6 +180,5 @@ src/
 
 ## Environment variables
 
-Variable: `DATABASE_URL`
-Description: PostgreSQL connection string
-Example: `postgresql://postgres:postgres@localhost:5432/simplefolio`
+`.env.example` describes each variable. The database and the Tesouro bucket are
+Cloudflare bindings in `wrangler.jsonc`, not environment variables.

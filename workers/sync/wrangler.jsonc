@@ -19,9 +19,9 @@
   // (and the identical value in `wrangler.jsonc`). Never commit secrets in `vars`.
   //
   // Keep cron triggers disabled until staging verification, Access smoke checks,
-  // Task 6 dividend follow-ups, missed-run alerts, and cutover gates pass.
+  // Task 6 dividend follow-ups, missed-run alerts, and the other gates pass.
   // See `workers/sync/README.md` for the deploy-time runbook.
-  // Post-cutover daily UTC midnight schedule:
+  // Target daily UTC midnight schedule:
   // "crons": ["0 0 * * *"]
   "triggers": {
     "crons": []

@@ -1,27 +1,19 @@
 import type { InstrumentType, ProviderId } from "@/domain/instrument";
 import type { FxSnapshots } from "@/domain/transaction/fx-snapshots.types";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
-import type { PortfolioSnapshot } from "../../scripts/parity/compare";
+import type { Database } from "@/data/db";
+import {
+  accounts,
+  fxRateHistory,
+  priceHistory,
+  symbols,
+  transactions,
+  users,
+} from "@/data/schema";
 
 export const SYNTHETIC_USER_ID = "default";
-export const SYNTHETIC_USER_NAME = "Parity Synthetic User";
+export const SYNTHETIC_USER_NAME = "Synthetic User";
 export const SYNTHETIC_USER_CREATED_AT = new Date("2024-01-01T00:00:00.000Z");
-export const SYNTHETIC_AS_OF = new Date("2026-01-15T00:00:00.000Z");
-export const SYNTHETIC_CURRENCIES = ["USD", "BRL"] as const;
-export const SYNTHETIC_MISSING_RATE_CURRENCY = "ZZZ";
-
-/**
- * Recorded USD-based FX rates for deterministic parity runs.
- * Explicit `null` entries simulate unavailable rates without inventing defaults.
- */
-export const SYNTHETIC_FX_RATES: Record<string, number | null> = {
-  USD: 1,
-  BRL: 5.5,
-  EUR: 0.92,
-  CHF: null,
-  ZZZ: null,
-};
-
 export interface SyntheticAccountSeed {
   id: string;
   name: string;
@@ -178,7 +170,7 @@ export const SYNTHETIC_SYMBOLS: readonly SyntheticSymbolSeed[] = [
 ];
 
 /**
- * Disposable synthetic transactions exercising every migration edge case:
+ * Disposable synthetic transactions exercising the ledger's edge cases:
  * - Same-day buy/sell where a sale recorded earlier is covered by a later buy
  * - Timestamp ties (identical date and createdAt, both mixed-type and same-type)
  * - DRIP dividend + auto-reinvested BUY pair
@@ -765,324 +757,18 @@ export const SYNTHETIC_PTAX_RATES: readonly SyntheticFxRateSeed[] = [
   // Intentionally NO CHF PTAX rows (missing PTAX rate scenario)
 ];
 
-/**
- * Minimal deterministic PortfolioSnapshot fixture for comparator unit tests.
- * Uses plain JSON-compatible structures with realistic null values, ordered
- * trade IDs, raw price/FX histories, and reported tax cents.
- */
-export function buildSampleSnapshot(): PortfolioSnapshot {
-  const sampleView = (
-    requestedCurrency: string,
-    txIds: string[],
-    holdings: {
-      symbol: string;
-      instrumentType: "EQUITY" | "BOND";
-      instrumentProvider: "YAHOO" | "TESOURO";
-      name: string | null;
-      shares: number;
-      cost: number;
-      averageCost: number;
-      price: number | null;
-      value: number | null;
-      pnl: number | null;
-      pnlPct: number | null;
-    }[],
-  ) => ({
-    requestedCurrency,
-    currency: requestedCurrency === "ZZZ" ? "USD" : requestedCurrency,
-    warnings: [
-      "No price yet for UNPR. Not included in value and profit. Run Sync All in Settings.",
-    ],
-    usesExchangeRates: requestedCurrency !== "USD",
-    allTransactionIds: [...txIds],
-    transactionIds: [...txIds],
-    holdings: holdings.map((h) => ({ ...h })),
-    prices: {},
-    summary: {
-      value: 0,
-      cost: 0,
-      dividends: { count: 0, gross: 0, tax: 0, net: 0 },
-      annualizedReturn: null,
-      twr: null,
-    },
-    chart: [],
-    contributionChart: [],
+/** Inserts the dataset into a migrated D1, keeping the recorded order of trades. */
+export async function seedD1(db: Database): Promise<void> {
+  await db.insert(users).values({
+    id: SYNTHETIC_USER_ID,
+    name: SYNTHETIC_USER_NAME,
+    createdAt: SYNTHETIC_USER_CREATED_AT,
   });
-
-  const sampleHolding = {
-    symbol: "UNPR",
-    instrumentType: "EQUITY" as const,
-    instrumentProvider: "YAHOO" as const,
-    name: "Unpriced Synthetic Co",
-    shares: 10,
-    cost: 250,
-    averageCost: 25,
-    price: null,
-    value: null,
-    pnl: null,
-    pnlPct: null,
-  };
-
-  const sampleTxIds = ["tx-13-tie-same-type-b", "tx-12-tie-same-type-a"];
-
-  const makeTaxReport = (taxOwedBrl: number) => ({
-    assets: [],
-    capitalGains: [],
-    dividends: [],
-    assetResults: [],
-    totals: {
-      costBrl: 1234.56,
-      prevYearCostBrl: 0,
-      salesNetGainBrl: 250.45,
-      dividendsGrossBrl: 100.2,
-      taxWithheldBrl: 30.06,
-      foreignTaxCreditBrl: 15.03,
-      resultBrl: 250.45,
-      previousLossesBrl: 0,
-      taxableBrl: 250.45,
-      taxOwedBrl,
-      lossCarriedForwardBrl: 0,
-    },
-    ptaxHistory: [],
-    missingRates: [
-      {
-        symbol: "NOFX",
-        date: "2025-04-15",
-        rateDate: "2025-04-15",
-        type: "BUY" as const,
-        currency: "CHF",
-      },
-    ],
-    uncoveredSales: [],
-    yearEndTransactions: [],
-  });
-
-  const makeAgentPortfolio = (
-    currency: string,
-    accounts: { id: string; name: string; currency: string }[],
-  ) => ({
-    asOf: "2026-01-15",
-    currency,
-    warnings: [],
-    totals: {
-      value: 0,
-      cost: 0,
-      unrealizedProfit: 0,
-      netDividends: 0,
-      annualizedReturnPct: null,
-      timeWeightedReturnPct: null,
-    },
-    accounts,
-    holdings: [],
-    dividendsByYear: [],
-  });
-
-  const makeAgentTaxReport = (baseYear: number, taxOwedBrl: number) => {
-    const report = makeTaxReport(taxOwedBrl);
-    return {
-      asOf: "2026-01-15",
-      baseYear,
-      currency: "BRL" as const,
-      isComplete: false,
-      warnings: [],
-      totals: report.totals,
-      assets: report.assets,
-      sales: report.capitalGains,
-      dividends: report.dividends,
-      assetResults: report.assetResults,
-      conversions: report.ptaxHistory,
-      missingRates: report.missingRates,
-      uncoveredSales: report.uncoveredSales,
-      yearEndTransactions: report.yearEndTransactions,
-    };
-  };
-
-  const sampleAgentTransactions = [
-    {
-      date: "2025-05-20",
-      type: "BUY" as const,
-      symbol: "GLOB",
-      instrumentType: "EQUITY" as const,
-      account: { id: "acc-usd-broker", name: "Synthetic US Broker" },
-      currency: "USD",
-      quantity: 6,
-      unitPrice: 54,
-      fee: 0,
-      total: 324,
-      withholdingTaxPct: null,
-      purchaseRate: null,
-      isDrip: false,
-      notes: "Same-type timestamp tie lot B",
-    },
-    {
-      date: "2025-05-20",
-      type: "BUY" as const,
-      symbol: "GLOB",
-      instrumentType: "EQUITY" as const,
-      account: { id: "acc-usd-broker", name: "Synthetic US Broker" },
-      currency: "USD",
-      quantity: 4,
-      unitPrice: 52,
-      fee: 0,
-      total: 208,
-      withholdingTaxPct: null,
-      purchaseRate: null,
-      isDrip: false,
-      notes: "Same-type timestamp tie lot A",
-    },
-  ];
-
-  const usdAccountSummary = {
-    id: "acc-usd-broker",
-    name: "Synthetic US Broker",
-    currency: "USD",
-  };
-
-  return {
-    schemaVersion: 1 as const,
-    asOf: SYNTHETIC_AS_OF.toISOString(),
-    inputs: {
-      userId: SYNTHETIC_USER_ID,
-      configuredCurrencies: [...SYNTHETIC_CURRENCIES],
-      missingRateCurrency: SYNTHETIC_MISSING_RATE_CURRENCY,
-      taxYears: [2024, 2025, 2026],
-      accountIds: ["acc-usd-broker"],
-      accountCurrencies: ["USD"],
-      recordedFxRates: { ...SYNTHETIC_FX_RATES },
-    },
-    accounts: [
-      {
-        id: "acc-usd-broker",
-        name: "Synthetic US Broker",
-        currency: "USD",
-        website: "https://broker.example.com",
-        createdAt: "2024-01-01T00:00:00.000Z",
-        updatedAt: "2024-01-01T00:00:00.000Z",
-        transactionCount: 2,
-      },
-    ],
-    orderedTransactionIds: [...sampleTxIds],
-    ledgerOrderTransactionIds: ["tx-12-tie-same-type-a", "tx-13-tie-same-type-b"],
-    timestampTies: [
-      {
-        scope: "symbol" as const,
-        key: "GLOB|2025-05-20|2025-05-20T09:00:00.000Z",
-        observedIds: ["tx-13-tie-same-type-b", "tx-12-tie-same-type-a"],
-        ledgerIds: ["tx-12-tie-same-type-a", "tx-13-tie-same-type-b"],
-        types: ["BUY", "BUY"],
-        ambiguous: true,
-      },
-    ],
-    rawTransactions: [
-      {
-        id: "tx-13-tie-same-type-b",
-        accountId: "acc-usd-broker",
-        type: "BUY" as const,
-        symbol: "GLOB",
-        instrumentType: "EQUITY" as const,
-        instrumentProvider: "YAHOO" as const,
-        date: "2025-05-20",
-        quantity: 6,
-        unitPrice: 54,
-        fee: 0,
-        purchaseRate: null,
-        nraTax: null,
-        notes: "Same-type timestamp tie lot B",
-        fxSnapshots: {
-          "USD/BRL": { source: "PTAX", buy: 5.661, sell: 5.6616 },
-        },
-        reinvestDividends: true,
-        isDrip: false,
-        createdAt: "2025-05-20T09:00:00.000Z",
-        updatedAt: "2025-05-20T09:00:00.000Z",
-      },
-      {
-        id: "tx-12-tie-same-type-a",
-        accountId: "acc-usd-broker",
-        type: "BUY" as const,
-        symbol: "GLOB",
-        instrumentType: "EQUITY" as const,
-        instrumentProvider: "YAHOO" as const,
-        date: "2025-05-20",
-        quantity: 4,
-        unitPrice: 52,
-        fee: 0,
-        purchaseRate: null,
-        nraTax: null,
-        notes: "Same-type timestamp tie lot A",
-        fxSnapshots: null,
-        reinvestDividends: true,
-        isDrip: false,
-        createdAt: "2025-05-20T09:00:00.000Z",
-        updatedAt: "2025-05-20T09:00:00.000Z",
-      },
-    ],
-    rawPriceHistory: [
-      {
-        symbol: "GLOB",
-        instrumentProvider: "YAHOO" as const,
-        date: "2025-05-19",
-        close: 51.25,
-        currency: "USD",
-        dividendAdjusted: false,
-      },
-    ],
-    rawFxRates: [
-      {
-        date: "2025-05-20",
-        currency: "USD",
-        source: "PTAX",
-        buyRate: 5.661,
-        sellRate: 5.6616,
-      },
-    ],
-    portfolios: {
-      aggregate: {
-        USD: sampleView("USD", sampleTxIds, [sampleHolding]),
-        BRL: sampleView("BRL", sampleTxIds, [sampleHolding]),
-        ZZZ: sampleView("ZZZ", sampleTxIds, [sampleHolding]),
-      },
-      "accountCurrency:USD": {
-        USD: sampleView("USD", sampleTxIds, [sampleHolding]),
-        BRL: sampleView("BRL", sampleTxIds, [sampleHolding]),
-        ZZZ: sampleView("ZZZ", sampleTxIds, [sampleHolding]),
-      },
-      "account:acc-usd-broker": {
-        USD: sampleView("USD", sampleTxIds, [sampleHolding]),
-        BRL: sampleView("BRL", sampleTxIds, [sampleHolding]),
-        ZZZ: sampleView("ZZZ", sampleTxIds, [sampleHolding]),
-      },
-    },
-    taxReports: {
-      "2024": makeTaxReport(0),
-      "2025": makeTaxReport(37.57),
-      "2026": makeTaxReport(12.34),
-    },
-    agent: {
-      portfolios: {
-        aggregate: {
-          USD: makeAgentPortfolio("USD", [usdAccountSummary]),
-          BRL: makeAgentPortfolio("BRL", [usdAccountSummary]),
-        },
-        "account:acc-usd-broker": {
-          USD: makeAgentPortfolio("USD", [usdAccountSummary]),
-          BRL: makeAgentPortfolio("BRL", [usdAccountSummary]),
-        },
-      },
-      transactions: {
-        aggregate: { transactions: [...sampleAgentTransactions] },
-        "account:acc-usd-broker": {
-          transactions: [...sampleAgentTransactions],
-        },
-      },
-      taxReports: {
-        "2024": makeAgentTaxReport(2024, 0),
-        "2025": makeAgentTaxReport(2025, 37.57),
-        "2026": makeAgentTaxReport(2026, 12.34),
-      },
-    },
-    transactionExport: {
-      csv: "type,symbol,instrument_type,instrument_provider,purchase_rate,date,quantity,currency,unitprice,fee,nratax,account,reinvestdividends,isdrip",
-    },
-  };
+  for (const account of SYNTHETIC_ACCOUNTS) {
+    await db.insert(accounts).values({ ...account, userId: SYNTHETIC_USER_ID });
+  }
+  for (const symbol of SYNTHETIC_SYMBOLS) await db.insert(symbols).values(symbol);
+  for (const tx of SYNTHETIC_TRANSACTIONS) await db.insert(transactions).values(tx);
+  for (const price of SYNTHETIC_PRICES) await db.insert(priceHistory).values(price);
+  for (const rate of SYNTHETIC_PTAX_RATES) await db.insert(fxRateHistory).values(rate);
 }

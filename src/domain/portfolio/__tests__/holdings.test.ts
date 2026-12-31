@@ -146,7 +146,7 @@ describe("same-day trades", () => {
       "SELL",
     ]);
 
-    // Unranked rows with identical date/createdAt/type preserve input order (no Prisma reversal).
+    // Unranked rows with identical date/createdAt/type preserve input order.
     const first = { ...recorded(trade("BUY", "2025-08-01", 1, 100), 1), fee: 1 };
     const second = { ...recorded(trade("BUY", "2025-08-01", 1, 200), 1), fee: 2 };
     expect(sortLedger([first, second]).map((entry) => entry.fee)).toEqual([1, 2]);

@@ -2,11 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUserId } from "@/data/user";
-import { getCronSecret, isMaintenanceMode } from "@/lib/env";
-import {
-  applyPersonalizedSecurityHeaders,
-  maintenanceErrorResponse,
-} from "@/lib/maintenance";
+import { getCronSecret } from "@/lib/env";
+import { applyPersonalizedSecurityHeaders } from "@/lib/security-headers";
 import { analyzeSyncReport, syncAll } from "@/services/sync";
 
 /**
@@ -15,16 +12,11 @@ import { analyzeSyncReport, syncAll } from "@/services/sync";
  * Ingress validation (service-binding-only in Cloudflare Workers, direct
  * loopback in local Node) is enforced once on the original incoming request in
  * `src/proxy.ts` BEFORE OpenNext's edge converter and Next.js `base-server.js`
- * rewrite the host/URL and inject `x-forwarded-*` headers. This handler retains
- * the maintenance write-freeze check and constant-time Bearer secret check.
+ * rewrite the host/URL and inject `x-forwarded-*` headers. This handler checks
+ * the Bearer secret in constant time.
  */
 export async function POST(request: NextRequest) {
-  // 1. Respect temporary maintenance write-freeze window.
-  if (isMaintenanceMode()) {
-    return maintenanceErrorResponse();
-  }
-
-  // 2. Preserve constant-time Bearer secret check for internal callers.
+  // Internal callers still need the Bearer secret.
   const secret = getCronSecret();
   if (!isAuthorized(request.headers.get("authorization"), secret)) {
     return applyPersonalizedSecurityHeaders(

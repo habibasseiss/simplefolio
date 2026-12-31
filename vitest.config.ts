@@ -32,15 +32,6 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
-          name: "parity",
-          environment: "node",
-          globals: true,
-          include: ["tests/parity/**/*.test.ts"],
-        },
-      },
-      {
-        resolve: { alias },
-        test: {
           name: "ops",
           environment: "node",
           globals: true,

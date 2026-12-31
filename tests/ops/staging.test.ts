@@ -1,7 +1,7 @@
 /** Pre-staging findings: private staging triggers and environment-safe runbooks. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { readConfig } from "../../scripts/migration/target";
+import { readConfig } from "../../scripts/ops/target";
 import type { WorkerConfig, WorkerEnvConfig } from "../../scripts/ops/environment";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -104,12 +104,6 @@ describe("runbooks name the environment's own resources", () => {
 
 describe("operations guide", () => {
   const guide = () => read("docs/cloudflare-operations.md");
-  const at = (needle: string) => {
-    const index = guide().indexOf(needle);
-    expect(index, needle).toBeGreaterThanOrEqual(0);
-    return index;
-  };
-
   it("documents the two staging sync runs and the provider egress gate", () => {
     const lines = commands("docs/cloudflare-operations.md");
     const dev = (config: string) =>
@@ -120,24 +114,5 @@ describe("operations guide", () => {
     expect(lines.some((line) => line.startsWith("npm run smoke:providers -- --url http://127.0.0.1:"))).toBe(true);
     expect(guide()).toContain("Local evidence");
     expect(guide()).toContain("Cloudflare evidence");
-  });
-
-  it("orders the production cutover: prepare, import, verify, then a frozen deploy", () => {
-    const section = guide().slice(at("## 11. Production cutover"));
-    const order = [
-      "npm run migration:export -- --out",
-      "npm run migration:prepare -- --target remote --env production",
-      "npm run migration:import -- --target remote --env production",
-      "npm run migration:verify -- --target remote --env production",
-      "--confirm simplefolio --maintenance",
-    ].map((step) => section.indexOf(step));
-    expect(order.every((index) => index >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-  });
-
-  it("makes the local freeze the emergency route and says CI cannot run yet", () => {
-    expect(guide()).toMatch(/Emergency route: freeze from a local checkout/);
-    expect(guide()).toMatch(/default branch/);
-    expect(guide()).toMatch(/--apply --confirm simplefolio-<env> --freeze/);
   });
 });

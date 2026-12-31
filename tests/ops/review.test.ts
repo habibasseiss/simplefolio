@@ -1,16 +1,15 @@
-/** Regressions for the Task 10 review: isolation, freeze, rollback and publishing. */
+/** Regressions for the Task 10 review: isolation, rollback and publishing. */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runBackupCli, exportDump } from "../../scripts/backup-d1";
 import { runDeployCli, type DeploySteps } from "../../scripts/deploy";
-import { applyMigrations } from "../../scripts/migration/wrangler";
-import { readConfig } from "../../scripts/migration/target";
+import { applyMigrations } from "../../scripts/ops/wrangler";
+import { readConfig } from "../../scripts/ops/target";
 import { createCloudflareApi, type LiveState } from "../../scripts/ops/cloudflare-api";
 import { checkEnvironment, loadConfigs, type Configs, type ConfigPaths, type WorkerConfig } from "../../scripts/ops/environment";
 import { runRestoreCli } from "../../scripts/restore-d1";
-import { runDeltaCli } from "../../scripts/rollback-delta";
 
 const KEY = "ab".repeat(32);
 const env = { BACKUP_ENCRYPTION_KEY: KEY };
@@ -77,7 +76,7 @@ async function remoteBackup(name: "staging" | "production", at: string, configs 
     deviceOf: separateDevices,
     dump: () => exportDump({ environment: "local", persistTo: source, databaseName: "simplefolio", databaseId: null }),
   });
-  expect(output.filter((l) => l.startsWith("Migration failed"))).toEqual([]);
+  expect(output.filter((l) => l.startsWith("Failed:"))).toEqual([]);
   expect(code).toBe(0);
   return join(out, `${name}-${at.replace(/[-:.]/g, "")}.manifest.json`);
 }
@@ -130,7 +129,7 @@ describe("exact bindings and routes", () => {
   });
 });
 
-describe("maintenance freeze and rollback", () => {
+describe("rollback and live state", () => {
   const calls: string[] = [];
   let live: LiveState | undefined;
   const step = (name: string) => async () => void calls.push(name);
@@ -145,7 +144,6 @@ describe("maintenance freeze and rollback", () => {
     deployApp: step("app"),
     deploySync: step("sync"),
     liveState: async () => (calls.push("live"), live),
-    freeze: step("freeze"),
     rollbackDatabases: async () => ({ deployed: STAGING_ID, target: STAGING_ID }),
     databaseName: async () => "simplefolio-staging",
     rollback: async (name, version) => void calls.push(`rollback ${name} ${version}`),
@@ -153,38 +151,13 @@ describe("maintenance freeze and rollback", () => {
   const variables = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, D1_DATABASE_ID: STAGING_ID };
   const confirm = ["--env", "staging", "--apply", "--confirm", "simplefolio-staging"];
   const deploy = (argv: string[]) =>
-    runDeployCli(argv, { steps, env: variables, projectDir: scratch, configPaths: write(provisioned(), "freeze") });
+    runDeployCli(argv, { steps, env: variables, projectDir: scratch, configPaths: write(provisioned(), "rollback") });
   beforeEach(() => {
     calls.length = 0;
-    live = { frozen: false, latestIsDeployed: true, deploymentIds: ["d1"] };
+    live = { latestIsDeployed: true, deploymentIds: ["d1"] };
   });
 
-  it("freezes with no build, migration, R2 or checkout dependency", async () => {
-    writeFileSync(join(scratch, ".env"), "SENTINEL=1\n");
-    try {
-      expect(
-        await runDeployCli([...confirm, "--freeze"], {
-          steps, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, projectDir: scratch,
-        }),
-      ).toBe(0);
-    } finally {
-      rmSync(join(scratch, ".env"));
-    }
-    expect(calls).toEqual(["freeze"]);
-  });
-
-  it.each([
-    ["a frozen app", { frozen: true, latestIsDeployed: true, deploymentIds: ["d1"] }],
-    ["a rolled-back app", { frozen: false, latestIsDeployed: false, deploymentIds: ["d1"] }],
-  ])("does not let a normal deploy replace %s", async (_name, state) => {
-    live = state;
-    expect(await deploy(confirm)).toBe(2);
-    expect(calls).not.toContain("build");
-    expect(calls).not.toContain("migrate");
-    expect(calls).not.toContain("app");
-  });
-
-  it("requires a version and an independent freeze to roll back", async () => {
+  it("requires a version and an external write block to roll back", async () => {
     expect(await deploy([...confirm, "--rollback", VERSION])).toBe(2);
     expect(await deploy([...confirm, "--rollback", "--external-freeze-verified"])).toBe(2);
     expect(await deploy([...confirm, "--rollback", "latest", "--external-freeze-verified"])).toBe(2);
@@ -194,63 +167,42 @@ describe("maintenance freeze and rollback", () => {
   });
 
   function fakeApi(latest: string, deployed: string) {
-    const bindings = [
-      { type: "d1", name: "DB", id: "x" },
-      { type: "plain_text", name: "MAINTENANCE_MODE", text: "false" },
-    ];
-    const patches: unknown[] = [];
-    const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+    const fetchImpl = async (url: string | URL | Request) => {
       const path = String(url).replace(/^.*\/workers\/scripts\/simplefolio-staging/, "");
-      let result: unknown;
-      if (init?.method === "PATCH") {
-        const settings = JSON.parse(await ((init.body as FormData).get("settings") as Blob).text());
-        patches.push(settings);
-        bindings[1].text = settings.bindings.at(-1).text;
-        result = {};
-      } else if (path === "/deployments") result = { deployments: [{ id: "d1", versions: [{ version_id: deployed, percentage: 100 }] }] };
-      // Oldest first: the order of the list is not relied on.
-      else if (path === "/versions?deployable=true") {
-        result = {
+      const result = path === "/deployments"
+        ? { deployments: [{ id: "d1", versions: [{ version_id: deployed, percentage: 100 }] }] }
+        // Oldest first: the order of the list is not relied on.
+        : {
           items: [
             { id: "older", metadata: { created_on: "2026-01-01T00:00:00Z" } },
             { id: latest, metadata: { created_on: "2026-02-01T00:00:00Z" } },
           ],
         };
-      }
-      else if (path === `/versions/${deployed}`) result = { resources: { bindings } };
-      else if (path === "/settings") result = { bindings };
       return Response.json({ success: true, result });
     };
-    return { api: createCloudflareApi({ accountId: ACCOUNT, token: "synthetic", fetchImpl }), patches };
+    return createCloudflareApi({ accountId: ACCOUNT, token: "synthetic", fetchImpl });
   }
 
-  it("patches only the maintenance var and inherits every other binding", async () => {
-    const { api, patches } = fakeApi(VERSION, VERSION);
-    await api.freeze("simplefolio-staging");
-    expect(patches).toEqual([
-      { bindings: [{ type: "inherit", name: "DB" }, { type: "plain_text", name: "MAINTENANCE_MODE", text: "true" }] },
-    ]);
-    expect((await api.liveState("simplefolio-staging"))?.frozen).toBe(true);
-  });
-
-  it("refuses to patch when a newer upload is not the deployed version", async () => {
-    const { api, patches } = fakeApi("newer", VERSION);
-    await expect(api.freeze("simplefolio-staging")).rejects.toThrow(/not the latest/);
-    expect(patches).toEqual([]);
+  it.each([
+    [VERSION, true],
+    ["newer", false],
+  ])("reports whether the latest upload %s is the deployed one", async (latest, latestIsDeployed) => {
+    await expect(fakeApi(latest, VERSION).liveState("simplefolio-staging"))
+      .resolves.toEqual({ latestIsDeployed, deploymentIds: ["d1"] });
   });
 });
 
-describe("a freeze during a deploy", () => {
+describe("a rollback or deploy during a deploy", () => {
   const variables = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, D1_DATABASE_ID: STAGING_ID };
   const confirm = ["--env", "staging", "--apply", "--confirm", "simplefolio-staging"];
   const manifest = { schemaVersion: 1, versionId: "v1", latestBaseDate: "2025-12-01", publishedAt: "2025-12-01T16:00:00.000Z", sourceUrl: "https://tesouro.example.test/a.csv", rawKey: "versions/v1/raw.csv", rawSha256: "a".repeat(64), rawBytes: 1, currentKey: "versions/v1/current.json", currentCount: 1, currentBytes: 1, manifestKey: "versions/v1/manifest.json", rowCount: 1, bondCount: 1, previousVersionId: null, retainedVersions: [], bonds: [{ id: "b", type: "t", maturityDate: "2030-01-01", historyKey: "versions/v1/bonds/b.json", rowCount: 1, bytes: 1, minBaseDate: "2025-12-01", maxBaseDate: "2025-12-01", hasCompra: true, hasVenda: true }] };
 
   /** The app as the Workers API shows it; every change adds a deployment. */
   function world() {
-    const app = { frozen: false, ids: ["d0"] };
+    const app = { latestIsDeployed: true, ids: ["d0"] };
     const calls: string[] = [];
-    const change = (frozen: boolean) => {
-      app.frozen = frozen;
+    const change = (latestIsDeployed: boolean) => {
+      app.latestIsDeployed = latestIsDeployed;
       app.ids.unshift(`d${app.ids.length}`);
     };
     const hooks: {
@@ -258,9 +210,6 @@ describe("a freeze during a deploy", () => {
       beforeUpload?: () => Promise<unknown>;
       afterUpload?: () => Promise<unknown>;
       unreadable?: boolean;
-      freezeFails?: boolean;
-      /** Makes the upload serve this state instead of the requested one. */
-      servesFrozen?: boolean;
     } = {};
     let uploaded = false;
     const step = (name: string) => async () => void calls.push(name);
@@ -272,127 +221,71 @@ describe("a freeze during a deploy", () => {
       migrate: step("migrate"),
       deployPublisher: step("publisher"),
       activeRelease: async () => manifest,
-      deployApp: async (_target, maintenance) => {
+      deployApp: async () => {
         calls.push("app");
         await hooks.beforeUpload?.();
-        change(hooks.servesFrozen ?? maintenance ?? false);
+        change(true);
         uploaded = true;
         await hooks.afterUpload?.();
       },
       deploySync: step("sync"),
       liveState: async () => {
         if (uploaded && hooks.unreadable) throw new Error("unreadable");
-        return { frozen: app.frozen, latestIsDeployed: true, deploymentIds: [...app.ids] };
+        return { latestIsDeployed: app.latestIsDeployed, deploymentIds: [...app.ids] };
       },
-      freeze: async () => {
-        calls.push("freeze");
-        if (hooks.freezeFails) throw new Error("synthetic");
-        change(true);
-      },
-      rollback: step("rollback"),
+      rollback: async () => change(false),
       rollbackDatabases: async () => ({ deployed: STAGING_ID, target: STAGING_ID }),
       databaseName: async () => "simplefolio-staging",
     };
     const run = (argv: string[]) =>
       runDeployCli(argv, { steps, env: variables, projectDir: scratch, configPaths: write(provisioned(), "race") });
-    const operatorFreeze = () => run([...confirm, "--freeze"]);
-    return { app, calls, hooks, run, operatorFreeze };
+    const operatorRollback = () => run([...confirm, "--rollback", VERSION, "--external-freeze-verified"]);
+    return { app, calls, hooks, run, operatorRollback };
   }
-  const said = () => output.join("\n");
-
-  it.each(["beforeUpload", "afterUpload"] as const)("stays frozen and skips sync (freeze %s)", async (when) => {
-    const w = world();
-    w.hooks[when] = w.operatorFreeze;
-    expect(await w.run(confirm)).toBe(1);
-    expect(w.app.frozen).toBe(true);
-    expect(w.calls).not.toContain("sync");
-    expect(said()).toMatch(/gh run cancel/);
-    expect(said()).toMatch(/check the freeze again/i);
-  });
-
-  it("lifts a freeze with --unfreeze and only then deploys the scheduler", async () => {
-    const w = world();
-    await w.operatorFreeze();
-    expect(await w.run([...confirm, "--unfreeze"])).toBe(0);
-    expect(w.app.frozen).toBe(false);
-    expect(w.calls).toContain("sync");
-  });
-
-  it.each([
-    ["--unfreeze leaves the app frozen", ["--unfreeze"], true],
-    ["a normal deploy ends up frozen", [], true],
-    ["--maintenance leaves the app writable", ["--maintenance"], false],
-  ])("fails, restores maintenance and skips sync when %s", async (_name, mode, servesFrozen) => {
-    const w = world();
-    w.hooks.servesFrozen = servesFrozen;
-    expect(await w.run([...confirm, ...mode])).toBe(1);
-    expect(w.app.frozen).toBe(true);
-    expect(w.calls).toContain("freeze");
-    expect(w.calls).not.toContain("sync");
-    expect(said()).not.toMatch(/Deployed staging/);
-  });
-
-  it("does not let --unfreeze lift a freeze made during the build", async () => {
-    const w = world();
-    w.hooks.build = w.operatorFreeze;
-    expect(await w.run([...confirm, "--unfreeze"])).toBe(2);
-    expect(w.app.frozen).toBe(true);
-    expect(w.calls).not.toContain("app");
-  });
-
-  it("restores a freeze when the upload fails after replacing it", async () => {
-    const w = world();
-    w.hooks.beforeUpload = w.operatorFreeze;
-    w.hooks.afterUpload = async () => {
-      throw new Error("trigger update failed");
-    };
-    expect(await w.run(confirm)).toBe(1);
-    expect(w.app.frozen).toBe(true);
-    expect(w.calls).not.toContain("sync");
-  });
-
-  it("changes nothing when the upload fails without deploying", async () => {
-    const w = world();
-    w.hooks.beforeUpload = async () => {
-      throw new Error("upload failed");
-    };
-    expect(await w.run(confirm)).toBe(1);
-    expect(w.calls).not.toContain("freeze");
-    expect(w.calls).not.toContain("sync");
-  });
-
-  it("freezes and skips sync when the result cannot be read", async () => {
-    const w = world();
-    w.hooks.unreadable = true;
-    expect(await w.run(confirm)).toBe(1);
-    expect(w.app.frozen).toBe(true);
-    expect(w.calls).not.toContain("sync");
-  });
-
-  it("says to freeze outside the Worker when the freeze cannot be restored", async () => {
-    const w = world();
-    w.hooks.afterUpload = async () => {
-      w.app.ids.unshift("other");
-      w.hooks.freezeFails = true;
-    };
-    expect(await w.run(confirm)).toBe(1);
-    expect(w.calls).not.toContain("sync");
-    expect(said()).toMatch(/NOT confirmed frozen/);
-  });
 
   it("completes an undisturbed deploy", async () => {
     const w = world();
     expect(await w.run(confirm)).toBe(0);
     expect(w.calls).toContain("sync");
-    expect(w.calls).not.toContain("freeze");
   });
 
-  it("tells the operator to cancel deploys, check again and drain the sync", async () => {
+  it("deploys over an earlier rollback", async () => {
     const w = world();
-    expect(await w.operatorFreeze()).toBe(0);
-    expect(said()).toMatch(/gh run cancel/);
-    expect(said()).toMatch(/check the freeze again/i);
-    expect(said()).toMatch(/sync already running/i);
+    await w.operatorRollback();
+    expect(await w.run(confirm)).toBe(0);
+    expect(w.calls).toContain("sync");
+  });
+
+  it("does not upload over a rollback made during the build", async () => {
+    const w = world();
+    w.hooks.build = w.operatorRollback;
+    expect(await w.run(confirm)).toBe(2);
+    expect(w.calls).not.toContain("app");
+    expect(w.calls).not.toContain("sync");
+  });
+
+  it.each(["beforeUpload", "afterUpload"] as const)("skips sync after a rollback %s", async (when) => {
+    const w = world();
+    w.hooks[when] = w.operatorRollback;
+    expect(await w.run(confirm)).toBe(1);
+    expect(w.calls).not.toContain("sync");
+    expect(output.join("\n")).toMatch(/deployments list/);
+  });
+
+  it("skips sync when the upload fails", async () => {
+    const w = world();
+    w.hooks.beforeUpload = async () => {
+      throw new Error("upload failed");
+    };
+    expect(await w.run(confirm)).toBe(1);
+    expect(w.calls).not.toContain("sync");
+  });
+
+  it("skips sync when the result cannot be read", async () => {
+    const w = world();
+    w.hooks.unreadable = true;
+    expect(await w.run(confirm)).toBe(1);
+    expect(w.calls).not.toContain("sync");
   });
 });
 
@@ -415,7 +308,7 @@ describe("rollback database binding", () => {
       projectDir: scratch,
       steps: {
         build: unused, verifyBuild: unused, assertCommitted: unused, databaseId: unused, migrate: unused, deployPublisher: unused,
-        activeRelease: unused, deployApp: unused, deploySync: unused, liveState: unused, freeze: unused,
+        activeRelease: unused, deployApp: unused, deploySync: unused, liveState: unused,
         rollback,
         rollbackDatabases: async () => deployed,
         databaseName: async () => name ?? undefined,
@@ -483,10 +376,8 @@ describe("rollback database binding", () => {
 describe("recovery runbook", () => {
   const runbook = () => readFileSync("docs/cloudflare-operations.md", "utf8");
 
-  it("covers cancelling deploys, binding rollback and draining the sync", () => {
+  it("covers binding rollback and draining the sync", () => {
     const text = runbook();
-    expect(text).toContain("gh run cancel");
-    expect(text).toMatch(/check the freeze again/i);
     expect(text).toMatch(/bindings, including `DB`/);
     expect(text).toMatch(/15 minutes to propagate/);
     expect(text).toMatch(/drain/i);
@@ -494,15 +385,6 @@ describe("recovery runbook", () => {
 });
 
 describe("backup environment identity", () => {
-  it("refuses a delta across environments", async () => {
-    const code = await runDeltaCli(
-      ["--before", manifests.staging, "--after", manifests.production, "--out", join(scratch, "cross")],
-      env,
-    );
-    expect(code).toBe(2);
-    expect(existsSync(join(scratch, "cross"))).toBe(false);
-  });
-
   it("refuses to restore one environment's backup into another", async () => {
     const paths = write(provisioned(), "cross-restore");
     const remoteId = vi.fn(async () => STAGING_ID);

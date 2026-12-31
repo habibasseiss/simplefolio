@@ -13,7 +13,7 @@ import {
   createIsolatedProject,
   d1Binding,
   withSanitizedEnv,
-} from "../../scripts/migration/wrangler";
+} from "../../scripts/ops/wrangler";
 
 export const REPO_ROOT = resolve(__dirname, "../..");
 export const MIGRATIONS_DIR = resolve(REPO_ROOT, "migrations");

@@ -3,9 +3,9 @@
  * remote write. A missing or placeholder value is a problem, never a default.
  */
 import { resolve } from "node:path";
-import { REPO_ROOT } from "../migration/shared";
-import { readConfig } from "../migration/target";
-import { createIsolatedProject, runWrangler } from "../migration/wrangler";
+import { REPO_ROOT } from "./shared";
+import { readConfig } from "./target";
+import { createIsolatedProject, runWrangler } from "./wrangler";
 
 export const ENVIRONMENTS = ["staging", "production"] as const;
 export type EnvironmentName = (typeof ENVIRONMENTS)[number];
@@ -91,7 +91,7 @@ const ROLES = {
     services: ["WORKER_SELF_REFERENCE"],
     d1_databases: ["DB"],
     r2_buckets: ["TESOURO_BUCKET"],
-    vars: /^(CURRENCIES|NRA_TAX|MAINTENANCE_MODE|CRON_INTERNAL_ONLY)$/,
+    vars: /^(CURRENCIES|NRA_TAX|CRON_INTERNAL_ONLY)$/,
   },
   sync: {
     keys: ["main", "services"],
@@ -181,7 +181,7 @@ export function checkEnvironment(
     need(config.preview_urls === false, `${role}: preview_urls must be false.`);
     need(
       Array.isArray(config.triggers?.crons) && config.triggers.crons.length === 0,
-      `${role}: triggers.crons must be empty. Schedules stay disabled until cutover.`,
+      `${role}: triggers.crons must be empty. Schedules stay disabled until their gates pass.`,
     );
     need(!("CRON_SECRET" in (config.vars ?? {})), `${role}: CRON_SECRET belongs in the secret store.`);
     need(!config.route, `${role}: route is not allowed.`);
@@ -239,7 +239,6 @@ export function checkEnvironment(
   need(service(sync, "APP") === names.app, `sync: APP must be ${names.app}.`);
   need(!sync?.d1_databases && !sync?.r2_buckets, "sync: must not bind D1 or R2.");
   need(app?.vars?.CRON_INTERNAL_ONLY === "true", 'app: CRON_INTERNAL_ONLY must be "true".');
-  need(typeof app?.vars?.MAINTENANCE_MODE === "string", "app: MAINTENANCE_MODE must be set.");
 
   if (problems.length > 0) return { problems };
   return {

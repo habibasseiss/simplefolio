@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appDeployArgs, runDeployCli, type DeploySteps } from "../../scripts/deploy";
+import { runDeployCli, type DeploySteps } from "../../scripts/deploy";
 import {
   checkEnvironment,
   CONFIG_PATHS,
@@ -51,9 +51,8 @@ describe("named environments", () => {
     expect(problemsOf(loadConfigs(), "production", PRODUCTION_ID)).toContain("not the expected one");
   });
 
-  it("configures production writable, with no committed route", () => {
+  it("commits no route for production", () => {
     const production = loadConfigs().app.env!.production;
-    expect(production.vars?.MAINTENANCE_MODE).toBe("false");
     expect(production.route).toBeUndefined();
     expect(production.routes).toBeUndefined();
   });
@@ -103,16 +102,6 @@ describe("named environments", () => {
   });
 });
 
-describe("app upload arguments", () => {
-  it.each<[boolean | undefined, string[]]>([
-    [true, ["--var", "MAINTENANCE_MODE:true"]],
-    [false, ["--var", "MAINTENANCE_MODE:false"]],
-    [undefined, []],
-  ])("sets maintenance %s explicitly or leaves the configured value", (maintenance, extra) => {
-    expect(appDeployArgs("production", maintenance)).toEqual(["deploy", "--env", "production", ...extra]);
-  });
-});
-
 describe("deploy CLI", () => {
   const calls: string[] = [];
   let release: unknown;
@@ -134,9 +123,8 @@ describe("deploy CLI", () => {
     liveState: async () => {
       const deployed = calls.includes("app");
       calls.push("live");
-      return deployed ? { frozen: false, latestIsDeployed: true, deploymentIds: ["d1"] } : undefined;
+      return deployed ? { latestIsDeployed: true, deploymentIds: ["d1"] } : undefined;
     },
-    freeze: step("freeze"),
     rollback: step("rollback"),
     rollbackDatabases: async () => ({ deployed: STAGING_ID, target: STAGING_ID }),
     databaseName: async () => "simplefolio-staging",
@@ -238,52 +226,5 @@ describe("deploy CLI", () => {
     expect(await deploy(apply)).toBe(1);
     expect(calls).not.toContain("app");
     expect(calls).not.toContain("sync");
-  });
-
-  describe("with production frozen in the committed configuration", () => {
-    const production = [
-      "--env", "production", "--apply", "--confirm", "simplefolio",
-      "--database-id", PRODUCTION_ID,
-    ];
-    let requested: (boolean | undefined)[];
-    /** The app serves whatever the upload asked for, else the configured "true". */
-    const frozenSteps = (): DeploySteps => ({
-      ...steps,
-      deployApp: async (_target, maintenance) => {
-        requested.push(maintenance);
-        calls.push("app");
-      },
-      liveState: async () =>
-        requested.length
-          ? { frozen: requested[0] ?? true, latestIsDeployed: true, deploymentIds: ["d1"] }
-          : undefined,
-    });
-    beforeEach(() => {
-      requested = [];
-      remoteId = PRODUCTION_ID;
-    });
-
-    it.each(["true", "1", " ON "])("refuses a normal deploy of MAINTENANCE_MODE %j before any step", async (value) => {
-      const configs = provisioned();
-      configs.app.env!.production.vars!.MAINTENANCE_MODE = value;
-      const configPaths = write(configs, "frozen");
-      expect(await deploy(production, { steps: frozenSteps(), configPaths })).toBe(2);
-      expect(calls).toEqual([]);
-      expect(errors.join()).toMatch(/--maintenance.*--unfreeze/);
-    });
-
-    it.each<[string, boolean]>([["--maintenance", true], ["--unfreeze", false]])(
-      "%s asks for that state explicitly",
-      async (flag, maintenance) => {
-        expect(await deploy([...production, flag], { steps: frozenSteps() })).toBe(0);
-        expect(requested).toEqual([maintenance]);
-        expect(calls).toContain("sync");
-      },
-    );
-
-    it("still checks the configuration without --apply", async () => {
-      expect(await deploy(["--env", "production", "--database-id", PRODUCTION_ID])).toBe(0);
-      expect(calls).toEqual([]);
-    });
   });
 });

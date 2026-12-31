@@ -1,9 +1,9 @@
 /**
- * Integration tests for getTaxReport — runs against the REAL database.
+ * Integration tests for getTaxReport — runs against the owner's REAL data.
  *
  * Prerequisites:
- *   - PostgreSQL running: docker compose up db -d
- *   - DATABASE_URL set in .env
+ *   - SIMPLEFOLIO_OWNER_D1_PERSIST set to a local D1 copy of that data
+ *     (see tests/d1/owner-setup.ts)
  *
  * These tests do NOT use any mocks. They call getTaxReport exactly as the
  * /reports page does and assert the values seen in production, acting as a
@@ -13,7 +13,6 @@
  * confirmed to match the /reports?year=2025 page output exactly.
  */
 
-import "dotenv/config";
 import { describe, expect, it } from "vitest";
 import { getCurrentUserId } from "@/data/user";
 import { getTaxReport } from "../tax-report";

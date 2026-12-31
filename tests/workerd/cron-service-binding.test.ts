@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   execFile,
   spawn,
@@ -33,6 +34,7 @@ const SAFE_UNTRACKED_PREFIXES = [
   "workers/",
   "scripts/",
   "migrations/",
+  "tests/",
 ] as const;
 
 function filteredEnv(
@@ -152,6 +154,8 @@ async function createCleanDisposableCopy(
 
   for (const rel of files) {
     const src = join(REPO_ROOT, rel);
+    // Tracked files deleted but not yet committed are still listed.
+    if (!existsSync(src)) continue;
     const dst = join(destDir, rel);
     await mkdir(dirname(dst), { recursive: true });
     await copyFile(src, dst);
@@ -281,13 +285,12 @@ async function startWranglerDev(options: {
   };
 }
 
-describe("Built OpenNext workerd runtime: clean build guard, service-binding cron, ingress denial, credentials, maintenance, and loopback", () => {
+describe("Built OpenNext workerd runtime: clean build guard, service-binding cron, ingress denial, credentials, and loopback", () => {
   let cleanDir = "";
   let persistDir = "";
   let xdgDir = "";
   let callerConfigPath = "";
   let appConfigPath = "";
-  let appMaintConfigPath = "";
 
   beforeAll(async () => {
     cleanDir = await createCleanDisposableCopy("simplefolio-workerd-clean-", {
@@ -331,7 +334,7 @@ describe("Built OpenNext workerd runtime: clean build guard, service-binding cro
     );
 
     // 3. Create disposable runtime Wrangler configs (injecting synthetic CRON_SECRET
-    //    only via runtime Worker env, NEVER via `.env*`, plus a maintenance variant).
+    //    only via runtime Worker env, NEVER via `.env*`).
     const baseAppRaw = await readFile(join(cleanDir, "wrangler.jsonc"), "utf8");
     const stripComments = (text: string) =>
       text
@@ -353,25 +356,6 @@ describe("Built OpenNext workerd runtime: clean build guard, service-binding cro
           vars: {
             ...baseVars,
             CRON_SECRET: SYNTHETIC_CRON_SECRET,
-            MAINTENANCE_MODE: "false",
-            CRON_INTERNAL_ONLY: "true",
-          },
-        },
-        null,
-        2,
-      ),
-    );
-
-    appMaintConfigPath = join(cleanDir, "wrangler.workerd-maint-test.json");
-    await writeFile(
-      appMaintConfigPath,
-      JSON.stringify(
-        {
-          ...parsedAppCfg,
-          vars: {
-            ...baseVars,
-            CRON_SECRET: SYNTHETIC_CRON_SECRET,
-            MAINTENANCE_MODE: "true",
             CRON_INTERNAL_ONLY: "true",
           },
         },
@@ -438,7 +422,6 @@ const worker: ExportedHandler<CallerEnv> = {
       const body = await res.text();
       return Response.json({
         status: res.status,
-        maintenanceHeader: res.headers.get("x-maintenance-mode"),
         cacheControl: res.headers.get("cache-control"),
         cdnCacheControl: res.headers.get("cdn-cache-control"),
         syncStatus: res.headers.get("x-sync-status"),
@@ -606,11 +589,29 @@ export default worker;
       });
       const loopback = (await loopbackRes.json()) as { status: number };
       expect(loopback.status).toBe(403);
+
+      // 7. Authenticated read returns 200 with no-store headers
+      const readRes = await fetch(`${server.baseUrl}/proxy-binding`, {
+        method: "POST",
+        headers: {
+          "x-target-url": "https://portfolio.example.com/api/agent/portfolio",
+          "x-target-method": "GET",
+        },
+      });
+      const read = (await readRes.json()) as {
+        status: number;
+        cacheControl: string | null;
+        cdnCacheControl: string | null;
+      };
+      expect(read.status).toBe(200);
+      expect(read.cacheControl).toContain("private");
+      expect(read.cacheControl).toContain("no-store");
+      expect(read.cdnCacheControl).toBe("no-store");
     } finally {
       await server.stop();
     }
 
-    // 7. Direct HTTP public ingress to the built app Worker itself -> 403 Forbidden
+    // 8. Direct HTTP public ingress to the built app Worker itself -> 403 Forbidden
     const directApp = await startWranglerDev({
       cwd: cleanDir,
       configs: [appConfigPath],
@@ -632,70 +633,6 @@ export default worker;
     }
   });
 
-  it("enforces maintenance mode (503) on built OpenNext workerd service binding and Server Actions while allowing reads", async () => {
-    const server = await startWranglerDev({
-      cwd: cleanDir,
-      configs: [callerConfigPath, appMaintConfigPath],
-      persistDir,
-      xdgDir,
-      readyPath: "/health",
-    });
-
-    try {
-      // 1. Service-binding cron denied with 503 + X-Maintenance-Mode: active
-      const cronRes = await fetch(`${server.baseUrl}/proxy-binding`, {
-        method: "POST",
-        headers: {
-          "x-target-url": "https://cron.simplefolio.internal/api/cron/sync",
-          "x-target-method": "POST",
-          "x-fwd-authorization": `Bearer ${SYNTHETIC_CRON_SECRET}`,
-        },
-      });
-      const cron = (await cronRes.json()) as {
-        status: number;
-        maintenanceHeader: string | null;
-      };
-      expect(cron.status).toBe(503);
-      expect(cron.maintenanceHeader).toBe("active");
-
-      // 2. Server Action POST denied with 503
-      const actionRes = await fetch(`${server.baseUrl}/proxy-binding`, {
-        method: "POST",
-        headers: {
-          "x-target-url": "https://portfolio.example.com/accounts/new",
-          "x-target-method": "POST",
-          "x-fwd-next-action": "probe-action",
-        },
-      });
-      const action = (await actionRes.json()) as {
-        status: number;
-        maintenanceHeader: string | null;
-      };
-      expect(action.status).toBe(503);
-      expect(action.maintenanceHeader).toBe("active");
-
-      // 3. Authenticated read still returns 200 with no-store headers
-      const readRes = await fetch(`${server.baseUrl}/proxy-binding`, {
-        method: "POST",
-        headers: {
-          "x-target-url": "https://portfolio.example.com/api/agent/portfolio",
-          "x-target-method": "GET",
-        },
-      });
-      const read = (await readRes.json()) as {
-        status: number;
-        cacheControl: string | null;
-        cdnCacheControl: string | null;
-      };
-      expect(read.status).toBe(200);
-      expect(read.cacheControl).toContain("private");
-      expect(read.cacheControl).toContain("no-store");
-      expect(read.cdnCacheControl).toBe("no-store");
-    } finally {
-      await server.stop();
-    }
-  });
-
   it("honors the local loopback contract under `next start` when CRON_INTERNAL_ONLY=false", async () => {
     const port = await allocatePort();
     const nextBin = join(cleanDir, "node_modules/.bin/next");
@@ -705,7 +642,6 @@ export default worker;
       env: filteredEnv({
         CRON_INTERNAL_ONLY: "false",
         CRON_SECRET: SYNTHETIC_CRON_SECRET,
-        MAINTENANCE_MODE: "false",
       }),
       stdio: ["ignore", "pipe", "pipe"],
     });

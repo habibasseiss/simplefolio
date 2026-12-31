@@ -52,7 +52,6 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubEnv("CRON_SECRET", "s3cret");
   vi.stubEnv("CRON_INTERNAL_ONLY", "");
-  vi.stubEnv("MAINTENANCE_MODE", "");
   vi.mocked(syncAll).mockResolvedValue(partialStepReport);
 });
 
@@ -160,16 +159,6 @@ describe("POST /api/cron/sync", () => {
       expect(syncAll).not.toHaveBeenCalled();
     },
   );
-
-  it("denies cron execution with 503 during maintenance mode", async () => {
-    vi.stubEnv("MAINTENANCE_MODE", "true");
-    const response = await post("Bearer s3cret", {
-      url: "https://cron.simplefolio.internal/api/cron/sync",
-    });
-    expect(response.status).toBe(503);
-    expect(response.headers.get("x-maintenance-mode")).toBe("active");
-    expect(syncAll).not.toHaveBeenCalled();
-  });
 
   it.each([undefined, "Bearer wrong", "s3cret", "Bearer s3cret2"])(
     "rejects %s",

@@ -22,7 +22,6 @@ const SYNTHETIC_OWNER_JWT = "synthetic-owner-jwt-payload-7777";
 const SYNTHETIC_CRON_SECRET = "synthetic-cron-secret-value-8888";
 
 interface SyntheticServerState {
-  maintenanceMode: boolean;
   leakAnonymousDashboard: boolean;
   allowAgentDashboard: boolean;
   allowPublicCron: boolean;
@@ -35,7 +34,6 @@ interface SyntheticServerState {
 }
 
 const state: SyntheticServerState = {
-  maintenanceMode: false,
   leakAnonymousDashboard: false,
   allowAgentDashboard: false,
   allowPublicCron: false,
@@ -167,8 +165,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
     }
   }
 
-  // 4. Exercise real `src/proxy.ts` for maintenance guard & personalized security headers.
-  vi.stubEnv("MAINTENANCE_MODE", state.maintenanceMode ? "true" : "false");
+  // 4. Exercise real `src/proxy.ts` for cron ingress denial & personalized security headers.
   const proxyRes = proxy(
     new NextRequest(`https://staging.example.com${pathname}${url.search}`, {
       method,
@@ -182,7 +179,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
 
   if (proxyRes.status !== 200) {
     res.writeHead(proxyRes.status, Object.fromEntries(proxyRes.headers.entries()));
-    res.end(JSON.stringify({ error: "Maintenance mode" }));
+    res.end(JSON.stringify({ error: "Forbidden" }));
     return;
   }
 
@@ -296,7 +293,6 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    state.maintenanceMode = false;
     state.leakAnonymousDashboard = false;
     state.allowAgentDashboard = false;
     state.allowPublicCron = false;
@@ -332,25 +328,6 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     expect(serialized).not.toContain(SYNTHETIC_AGENT_SECRET);
     expect(serialized).not.toContain(SYNTHETIC_OWNER_JWT);
     expect(serialized).not.toContain(SYNTHETIC_CRON_SECRET);
-  });
-
-  it("verifies maintenance mode allows owner reads and denies Server Action POST with 503", async () => {
-    state.maintenanceMode = true;
-    const report = await runAccessSmoke({
-      baseUrl: appBaseUrl,
-      allowInsecureLocal: true,
-      agentClientId: SYNTHETIC_AGENT_ID,
-      agentClientSecret: SYNTHETIC_AGENT_SECRET,
-      ownerCookie: `CF_Authorization=${SYNTHETIC_OWNER_JWT}`,
-      cronSecret: SYNTHETIC_CRON_SECRET,
-      expectMaintenance: true,
-      requireAllIdentities: true,
-    });
-
-    expect(report.ok).toBe(true);
-    expect(
-      report.checks.find((c) => c.name.includes("maintenance mode"))?.status,
-    ).toBe("pass");
   });
 
   it("fails when anonymous receives portfolio HTML, agent reaches UI, public cron succeeds, or no-store is missing", async () => {
@@ -423,19 +400,16 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     expect(redacted).not.toContain(SYNTHETIC_CRON_SECRET);
   });
 
-  it("fails anonymous and agent-denial checks against a fake app returning 404, 405, 503 (maintenance), or plain non-Access 403", async () => {
+  it("fails anonymous and agent-denial checks against a fake app returning 404, 405, 503, or plain non-Access 403", async () => {
     const fake404Server = createServer((_req, res) => {
       res.writeHead(404, { "Content-Type": "text/plain" });
       res.end("Not Found");
     });
-    const fakeMaintServer = createServer((req, res) => {
+    const fakeAppServer = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/accounts/new" && req.method === "POST") {
-        // App maintenance 503 proves the agent got PAST Cloudflare Access!
-        res.writeHead(503, {
-          "Content-Type": "application/json",
-          "X-Maintenance-Mode": "active",
-        });
+        // An app 503 proves the agent got PAST Cloudflare Access!
+        res.writeHead(503, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Service unavailable" }));
         return;
       }
@@ -446,7 +420,7 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
 
     await Promise.all([
       new Promise<void>((r) => fake404Server.listen(0, "127.0.0.1", r)),
-      new Promise<void>((r) => fakeMaintServer.listen(0, "127.0.0.1", r)),
+      new Promise<void>((r) => fakeAppServer.listen(0, "127.0.0.1", r)),
     ]);
 
     try {
@@ -478,26 +452,26 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
       expect(altCheck).toBeDefined();
       expect(altCheck?.status).toBe("skip");
 
-      // During maintenance mode, app's 503 on agent POST /accounts/new MUST FAIL!
-      const fakeMaintUrl = `http://127.0.0.1:${(fakeMaintServer.address() as AddressInfo).port}`;
-      const reportMaint = await runAccessSmoke({
-        baseUrl: fakeMaintUrl,
+      // The app's own 503 on agent POST /accounts/new MUST FAIL!
+      const fakeAppUrl = `http://127.0.0.1:${(fakeAppServer.address() as AddressInfo).port}`;
+      const reportApp = await runAccessSmoke({
+        baseUrl: fakeAppUrl,
         allowInsecureLocal: true,
         agentClientId: SYNTHETIC_AGENT_ID,
         agentClientSecret: SYNTHETIC_AGENT_SECRET,
       });
-      const agentActionCheck = reportMaint.checks.find((c) =>
+      const agentActionCheck = reportApp.checks.find((c) =>
         c.name.includes("agent POST Server Action"),
       );
       expect(agentActionCheck?.status).toBe("fail");
-      const anonDashCheck = reportMaint.checks.find((c) =>
+      const anonDashCheck = reportApp.checks.find((c) =>
         c.name.includes("anonymous GET /dashboard"),
       );
       expect(anonDashCheck?.status).toBe("fail");
     } finally {
       await Promise.all([
         new Promise<void>((r) => fake404Server.close(() => r())),
-        new Promise<void>((r) => fakeMaintServer.close(() => r())),
+        new Promise<void>((r) => fakeAppServer.close(() => r())),
       ]);
     }
   });

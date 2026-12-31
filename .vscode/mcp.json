@@ -7,14 +7,6 @@
         "mcp"
       ]
     },
-    "prisma": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "prisma",
-        "mcp"
-      ]
-    },
     "next-devtools": {
       "command": "npx",
       "args": [

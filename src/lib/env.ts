@@ -17,11 +17,6 @@ export function getCronSecret(): string | null {
   return secret;
 }
 
-/** Temporary read-only write-freeze toggle used during migration cutover. */
-export function isMaintenanceMode(): boolean {
-  return parseBooleanFlag(process.env.MAINTENANCE_MODE);
-}
-
 /**
  * When true (default in Cloudflare Workers via `wrangler.jsonc`), `/api/cron/sync`
  * only accepts internal service-binding requests (`https://cron.simplefolio.internal`)

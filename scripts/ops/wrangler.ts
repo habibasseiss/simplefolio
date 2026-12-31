@@ -1,5 +1,5 @@
 /**
- * Every Wrangler invocation of the migration tooling goes through here: a
+ * Every Wrangler invocation of the operator scripts goes through here: a
  * temporary project holding only a config and the migrations, and an
  * environment built from an allowlist. Wrangler reads `.env` files next to its
  * working directory and config, so it never runs from the checkout.
@@ -36,7 +36,7 @@ export function createIsolatedProject(
   writeFileSync(
     configPath,
     JSON.stringify({
-      name: "simplefolio-migration",
+      name: "simplefolio-ops",
       compatibility_date: "2026-12-17",
       ...bindings,
     }),

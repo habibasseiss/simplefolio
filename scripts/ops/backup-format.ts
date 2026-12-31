@@ -17,11 +17,10 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
-import { canonicalizeJson } from "../parity/compare";
-import { MIGRATION_TABLES, MigrationError } from "../migration/shared";
+import { canonicalizeJson, APP_TABLES, OpsError } from "./shared";
 
 /** Every data table, parents first. A new migration must extend this list. */
-export const BACKUP_TABLES = [...MIGRATION_TABLES, "dividend_import_events"] as const;
+export const BACKUP_TABLES = [...APP_TABLES, "dividend_import_events"] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export type BackupRow = Record<string, string | number | null>;
 
@@ -62,7 +61,7 @@ const MAGIC = Buffer.from("SFBK1");
 
 export function parseKey(value: string | undefined): Buffer {
   if (!value || !/^[0-9a-fA-F]{64}$/.test(value) || /^0+$/.test(value)) {
-    throw new MigrationError(
+    throw new OpsError(
       "Set BACKUP_ENCRYPTION_KEY to 64 hex characters (openssl rand -hex 32).",
       2,
     );
@@ -94,10 +93,10 @@ export function readDump(sql: string): Snapshot {
     ).map((row) => String(row.name));
     const expected = [...BACKUP_TABLES, "d1_migrations"];
     if ([...found].sort().join() !== [...expected].sort().join()) {
-      throw new MigrationError("The dump's tables are not the ones this release knows.");
+      throw new OpsError("The dump's tables are not the ones this release knows.");
     }
     if (all("PRAGMA foreign_key_check").length > 0) {
-      throw new MigrationError("The dump has orphaned rows.");
+      throw new OpsError("The dump has orphaned rows.");
     }
     const sequence = all("SELECT seq FROM sqlite_sequence WHERE name = 'transactions'")[0];
     return {
@@ -140,7 +139,7 @@ function unseal(sealed: Buffer, header: object, key: Buffer): string {
     const body = Buffer.concat([decipher.update(sealed.subarray(17, -16)), decipher.final()]);
     return gunzipSync(body).toString("utf8");
   } catch {
-    throw new MigrationError(
+    throw new OpsError(
       "The backup cannot be decrypted: wrong key, or the file or manifest was altered.",
     );
   }
@@ -154,7 +153,7 @@ export function openBackup(
   const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
   const sealed = readFileSync(join(dirname(manifestPath), manifest.file));
   if (sha256(sealed) !== manifest.cipherSha256) {
-    throw new MigrationError("The backup file does not match its manifest.");
+    throw new OpsError("The backup file does not match its manifest.");
   }
   const header: Record<string, unknown> = { ...manifest };
   delete header.cipherSha256;
@@ -165,7 +164,7 @@ export function openBackup(
       : contentsSchema.parse(JSON.parse(text));
   const snapshot = readDump(sql);
   if (JSON.stringify(digests(snapshot.tables)) !== JSON.stringify(tables)) {
-    throw new MigrationError("The backup's rows do not match its recorded hashes.");
+    throw new OpsError("The backup's rows do not match its recorded hashes.");
   }
   return { manifest, snapshot, tables };
 }

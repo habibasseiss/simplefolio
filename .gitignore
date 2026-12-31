@@ -47,25 +47,11 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# database
-/database
-
-# docker
-/docker-compose.override.yml
-
 # playwright
 /.playwright-mcp
 
-# parity snapshots, database dumps, and private migration artifacts
-/parity-snapshots/
-/.parity-out/
+# database dumps and backups
 /private/
 /backups/
-parity-snapshot.json
-parity-provider-inputs.json
-snapshot.json
-provider-inputs.json
-*.parity-snapshot.json
 *.dump
-*.pgdump
 *.sql.gz

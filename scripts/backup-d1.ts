@@ -20,15 +20,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import { assertPrivateLocation } from "./migration/export-pg";
 import {
+  assertPrivateLocation,
   isMainModule,
-  MigrationError,
+  OpsError,
   REPO_ROOT,
   runCli,
   writePrivateFile,
-} from "./migration/shared";
-import { createIsolatedProject, d1Binding, runWrangler } from "./migration/wrangler";
+} from "./ops/shared";
+import { createIsolatedProject, d1Binding, runWrangler } from "./ops/wrangler";
 import {
   backupStem,
   digests,
@@ -62,7 +62,7 @@ export type ExportDump = (source: BackupSource) => Promise<{ sql: string; bookma
 export const exportDump: ExportDump = async (source) => {
   const remote = source.environment !== "local";
   if (remote && (await remoteDatabaseId(source.databaseName)) !== source.databaseId) {
-    throw new MigrationError(
+    throw new OpsError(
       `The account's ${source.databaseName} database does not have the configured UUID.`,
       2,
     );
@@ -78,7 +78,7 @@ export const exportDump: ExportDump = async (source) => {
     if (source.environment === "local") {
       // `d1 export --local` has no --persist-to; it reads the project's own state.
       if (!existsSync(join(source.persistTo, "v3/d1"))) {
-        throw new MigrationError("No local D1 state there.", 2);
+        throw new OpsError("No local D1 state there.", 2);
       }
       mkdirSync(join(project.dir, ".wrangler"));
       symlinkSync(source.persistTo, join(project.dir, ".wrangler/state"), "dir");
@@ -115,7 +115,7 @@ function parseArgs(argv: readonly string[]) {
     }
     const value = argv[i + 1];
     if (!known.includes(argv[i]) || !value || value.startsWith("--") || argv[i] in values) {
-      throw new MigrationError("Unknown, repeated or incomplete argument.", 2);
+      throw new OpsError("Unknown, repeated or incomplete argument.", 2);
     }
     values[argv[i++]] = value;
   }
@@ -125,19 +125,19 @@ function parseArgs(argv: readonly string[]) {
 function resolveSource(values: Record<string, string>, configPaths: ConfigPaths): BackupSource {
   const env = values["--env"];
   if (env === "local") {
-    if (!values["--persist-to"]) throw new MigrationError("--env local needs --persist-to.", 2);
+    if (!values["--persist-to"]) throw new OpsError("--env local needs --persist-to.", 2);
     return { environment: "local", persistTo: resolve(values["--persist-to"]), databaseName: "simplefolio", databaseId: null };
   }
   if (!isEnvironmentName(env)) {
-    throw new MigrationError("Pass --env staging, production or local.", 2);
+    throw new OpsError("Pass --env staging, production or local.", 2);
   }
-  if (values["--persist-to"]) throw new MigrationError("--persist-to is local only.", 2);
+  if (values["--persist-to"]) throw new OpsError("--persist-to is local only.", 2);
   const db = loadConfigs(configPaths).app.env?.[env]?.d1_databases?.find((e) => e.binding === "DB");
   if (!isDatabaseName(env, db?.database_name) || !isRealDatabaseId(db?.database_id)) {
-    throw new MigrationError(`env.${env} has no simplefolio-${env} database with a real database_id.`, 2);
+    throw new OpsError(`env.${env} has no simplefolio-${env} database with a real database_id.`, 2);
   }
   if (values["--database-id"] && values["--database-id"] !== db.database_id) {
-    throw new MigrationError("--database-id does not match the environment's database.", 2);
+    throw new OpsError("--database-id does not match the environment's database.", 2);
   }
   return { environment: env, databaseName: db!.database_name!, databaseId: db!.database_id! };
 }
@@ -145,7 +145,7 @@ function resolveSource(values: Record<string, string>, configPaths: ConfigPaths)
 function retention(value: string | undefined, fallback: number): number {
   const count = value === undefined ? fallback : Number(value);
   if (!Number.isInteger(count) || count < 1) {
-    throw new MigrationError("Retention counts must be positive whole numbers.", 2);
+    throw new OpsError("Retention counts must be positive whole numbers.", 2);
   }
   return count;
 }
@@ -170,14 +170,14 @@ const deviceNumber = (path: string) => statSync(path).dev;
 /** Refuses a directory that does not prove it is other storage than `out`. */
 function assertOffsite(out: string, offsite: string, deviceOf: (path: string) => number): void {
   if (!existsSync(join(offsite, OFFSITE_MARKER))) {
-    throw new MigrationError(
+    throw new OpsError(
       `--offsite must be an existing directory holding ${OFFSITE_MARKER}. Is the volume mounted?`,
       2,
     );
   }
   const [local, remote] = [realpathSync(out), realpathSync(offsite)];
   if (contains(local, remote) || contains(remote, local) || deviceOf(local) === deviceOf(remote)) {
-    throw new MigrationError("--offsite must be on a different device from --out.", 2);
+    throw new OpsError("--offsite must be on a different device from --out.", 2);
   }
 }
 
@@ -210,7 +210,7 @@ export async function runBackupCli(
     const out = resolve(values["--out"] ?? join(REPO_ROOT, "backups", source.environment));
     const offsite = values["--offsite"] && resolve(values["--offsite"]);
     if (source.environment !== "local" && !offsite) {
-      throw new MigrationError("A remote backup needs --offsite <dir> on separate storage.", 2);
+      throw new OpsError("A remote backup needs --offsite <dir> on separate storage.", 2);
     }
     const dirs = [privateDir(out)];
     if (offsite) {

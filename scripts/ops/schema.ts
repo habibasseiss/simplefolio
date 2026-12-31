@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { MigrationError } from "./shared";
+import { OpsError } from "./shared";
 import { MIGRATIONS_DIR } from "./wrangler";
 
 /** The bookkeeping table `wrangler d1 migrations apply` creates. */
@@ -79,7 +79,7 @@ function referenceSchema(): string[] {
 export async function assertBlankDatabase(binding: D1Database): Promise<void> {
   const { results } = await binding.prepare(OBJECTS).all<SchemaObject>();
   if (results.some(({ name }) => !name.startsWith("sqlite_"))) {
-    throw new MigrationError(
+    throw new OpsError(
       "The target database is not empty. Use a new, empty database.",
     );
   }
@@ -89,7 +89,7 @@ export async function assertBlankDatabase(binding: D1Database): Promise<void> {
 export async function assertMigratedTarget(binding: D1Database): Promise<void> {
   const { results } = await binding.prepare(OBJECTS).all<SchemaObject>();
   if (describeSchema(results).join("\n") !== referenceSchema().join("\n")) {
-    throw new MigrationError(
+    throw new OpsError(
       "The target schema does not match a freshly migrated database (tables, columns, indexes, views or triggers).",
     );
   }
@@ -98,8 +98,38 @@ export async function assertMigratedTarget(binding: D1Database): Promise<void> {
     .all<{ name: string }>();
   const names = applied.results.map((row) => row.name).sort();
   if (names.join() !== migrationFiles().join()) {
-    throw new MigrationError(
+    throw new OpsError(
       "The target schema's applied migrations do not match.",
     );
   }
+}
+
+interface SqliteDatabase {
+  prepare(sql: string): { all(): Record<string, unknown>[] };
+  close(): void;
+}
+
+/**
+ * Runs `PRAGMA integrity_check`, which D1 refuses, on the SQLite files behind a
+ * local D1. Call only after the D1 proxy is disposed.
+ */
+export function checkLocalIntegrity(persistTo: string): string[] {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (path: string) => SqliteDatabase;
+  };
+  const root = join(persistTo, "v3/d1");
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
+    (file) => file.endsWith(".sqlite"),
+  );
+  if (files.length === 0) return ["integrity_check: no database file found"];
+  const failed = files.filter((file) => {
+    const database = new DatabaseSync(join(root, file));
+    try {
+      const rows = database.prepare("PRAGMA integrity_check").all();
+      return rows.length !== 1 || rows[0].integrity_check !== "ok";
+    } finally {
+      database.close();
+    }
+  });
+  return failed.length > 0 ? ["integrity_check: not ok"] : [];
 }

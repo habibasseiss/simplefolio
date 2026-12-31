@@ -19,7 +19,7 @@ export const TESOURO_CSV_HEADER =
 
 /**
  * Public-data CSV fixture mirroring the exact format produced by Tesouro Transparente
- * and parsed by `../simplefolio_docker/api-tesouro-direto`.
+ * and parsed by the legacy `api-tesouro-direto` service.
  *
  * Covers:
  * - Multiple base dates (2025-11-27, 2025-12-01, 2025-12-02)

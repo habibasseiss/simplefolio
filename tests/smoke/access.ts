@@ -49,8 +49,6 @@ export interface AccessSmokeOptions {
   alternateUrls?: readonly string[];
   /** How long an alternate URL may take before its check fails (default 10s). */
   alternateTimeoutMs?: number;
-  /** When true, also verifies that mutating Server Action POSTs return 503 during maintenance mode. */
-  expectMaintenance?: boolean;
   /** When true, fails if agent/owner/cron credentials are omitted instead of skipping. */
   requireAllIdentities?: boolean;
   /** Optional Worker `Fetcher` for in-process / Miniflare verification of `runScheduledSync`. */
@@ -145,7 +143,6 @@ function isAccessLoginLocation(location: string | null): boolean {
 
 function isAppGeneratedResponse(response: Response): boolean {
   return (
-    response.headers.has("x-maintenance-mode") ||
     response.headers.has("x-powered-by") ||
     response.headers.has("x-nextjs-cache") ||
     response.headers.has("x-nextjs-prerender") ||
@@ -652,28 +649,6 @@ export async function runAccessSmoke(
           : `isCsv=${isCsv}; ${cache.detail}`,
       };
     });
-
-    if (options.expectMaintenance) {
-      await record("owner mutating Server Action POST denied with 503 during maintenance mode", "owner", async () => {
-        const { response } = await requestPath("/accounts/new", {
-          method: "POST",
-          headers: {
-            ...ownerHeaders,
-            "next-action": "smoke-maintenance-probe",
-          },
-        });
-        const ok =
-          response.status === 503 &&
-          response.headers.get("x-maintenance-mode") === "active";
-        return {
-          ok,
-          httpStatus: response.status,
-          detail: ok
-            ? "503 maintenance mode active (reads still allowed)"
-            : `expected 503 with X-Maintenance-Mode: active, got HTTP ${response.status}`,
-        };
-      });
-    }
   } else {
     checks.push({
       name: "owner identity checks (/dashboard, /api/agent/portfolio, /api/export/transactions)",
@@ -806,7 +781,6 @@ export async function runAccessSmoke(
 function parseCliArgs(argv: readonly string[]) {
   let url = process.env.SMOKE_ACCESS_URL ?? process.env.SIMPLEFOLIO_URL ?? "";
   let allowInsecureLocal = false;
-  let expectMaintenance = false;
   let allowPartialIdentities = false;
   let jsonOutput = false;
   const alternateUrls: string[] = (process.env.SMOKE_ALTERNATE_URLS ?? "")
@@ -822,8 +796,6 @@ function parseCliArgs(argv: readonly string[]) {
       alternateUrls.push(argv[++i]);
     } else if (arg === "--allow-local-http") {
       allowInsecureLocal = true;
-    } else if (arg === "--expect-maintenance") {
-      expectMaintenance = true;
     } else if (arg === "--allow-partial-identities") {
       allowPartialIdentities = true;
     } else if (arg === "--json") {
@@ -834,7 +806,6 @@ function parseCliArgs(argv: readonly string[]) {
   return {
     url,
     allowInsecureLocal,
-    expectMaintenance,
     allowPartialIdentities,
     jsonOutput,
     alternateUrls,
@@ -845,7 +816,7 @@ async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.url) {
     console.error(
-      "Usage: SMOKE_ACCESS_URL=https://<host> npm run smoke:access [-- --alternate-url https://<worker>.workers.dev] [--expect-maintenance] [--allow-local-http] [--allow-partial-identities] [--json]",
+      "Usage: SMOKE_ACCESS_URL=https://<host> npm run smoke:access [-- --alternate-url https://<worker>.workers.dev] [--allow-local-http] [--allow-partial-identities] [--json]",
     );
     process.exit(1);
   }
@@ -858,7 +829,6 @@ async function main() {
     ownerCookie: process.env.OWNER_ACCESS_COOKIE,
     cronSecret: process.env.CRON_SECRET,
     alternateUrls: args.alternateUrls,
-    expectMaintenance: args.expectMaintenance,
     requireAllIdentities: !args.allowPartialIdentities,
   });
 

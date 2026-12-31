@@ -8,7 +8,7 @@ import type { TransactionType } from "@/domain/transaction/transaction.types";
  * inside internal calculations while remaining hidden from `Object.keys`,
  * `for...in`, `JSON.stringify`, and CSV serialization.
  *
- * Registered globally so copies of this module, such as the parity capture's
+ * Registered globally so copies of this module, such as a test's
  * isolated imports, read the rank the repositories attached.
  */
 export const LEDGER_SEQUENCE: unique symbol = Symbol.for(

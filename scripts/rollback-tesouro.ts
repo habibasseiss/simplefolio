@@ -14,15 +14,15 @@ import {
   tesouroManifestSchema,
   type TesouroManifest,
 } from "../src/integrations/tesouro/manifest";
-import { isMainModule, MigrationError, runCli } from "./migration/shared";
-import { createIsolatedProject, withSanitizedEnv } from "./migration/wrangler";
+import { isMainModule, OpsError, runCli } from "./ops/shared";
+import { createIsolatedProject, withSanitizedEnv } from "./ops/wrangler";
 import { isEnvironmentName } from "./ops/environment";
 
 async function readManifest(bucket: R2Bucket, key: string) {
   const object = await bucket.get(key);
-  if (!object) throw new MigrationError(`${key} is missing.`);
+  if (!object) throw new OpsError(`${key} is missing.`);
   const parsed = tesouroManifestSchema.safeParse(JSON.parse(await object.text()));
-  if (!parsed.success) throw new MigrationError(`${key} is not a valid manifest.`);
+  if (!parsed.success) throw new OpsError(`${key} is not a valid manifest.`);
   return { manifest: parsed.data, etag: object.etag };
 }
 
@@ -35,15 +35,15 @@ export async function rollbackRelease(
   const current = await readManifest(bucket, TESOURO_ACTIVE_KEY);
   const { versionId, previousVersionId, latestBaseDate, retainedVersions } = current.manifest;
   if (versionId !== expectedActive) {
-    throw new MigrationError("The active release is not the expected one.");
+    throw new OpsError("The active release is not the expected one.");
   }
-  if (!previousVersionId) throw new MigrationError("There is no previous release.");
+  if (!previousVersionId) throw new OpsError("There is no previous release.");
   const { manifest: previous } = await readManifest(
     bucket,
     `${TESOURO_VERSIONS_PREFIX}${previousVersionId}/manifest.json`,
   );
   if (previous.versionId !== previousVersionId) {
-    throw new MigrationError("The previous release's manifest names another version.");
+    throw new OpsError("The previous release's manifest names another version.");
   }
   const objects: [string, number][] = [
     [previous.rawKey, previous.rawBytes],
@@ -52,7 +52,7 @@ export async function rollbackRelease(
   ];
   for (const [key, bytes] of objects) {
     if ((await bucket.head(key))?.size !== bytes) {
-      throw new MigrationError("The previous release is incomplete; it was not restored.");
+      throw new OpsError("The previous release is incomplete; it was not restored.");
     }
   }
   const restored: TesouroManifest = tesouroManifestSchema.parse({
@@ -73,7 +73,7 @@ export async function rollbackRelease(
       httpMetadata: { contentType: "application/json" },
       onlyIf: { etagMatches: current.etag },
     });
-    if (!written) throw new MigrationError("active.json changed meanwhile; nothing was written.");
+    if (!written) throw new OpsError("active.json changed meanwhile; nothing was written.");
   }
   return restored;
 }
@@ -86,14 +86,14 @@ export async function runTesouroRollbackCli(argv: readonly string[]): Promise<nu
       if (argv[i] === "--apply") apply = true;
       else if (["--env", "--persist-to", "--expect-active"].includes(argv[i]) && argv[i + 1]) {
         values[argv[i]] = argv[++i];
-      } else throw new MigrationError("Unknown argument or missing value.", 2);
+      } else throw new OpsError("Unknown argument or missing value.", 2);
     }
     const env = values["--env"];
     const remote = isEnvironmentName(env);
     if (!remote && !(env === "local" && values["--persist-to"])) {
-      throw new MigrationError("Pass --env staging or production, or --env local --persist-to <dir>.", 2);
+      throw new OpsError("Pass --env staging or production, or --env local --persist-to <dir>.", 2);
     }
-    if (!values["--expect-active"]) throw new MigrationError("Pass --expect-active <versionId>.", 2);
+    if (!values["--expect-active"]) throw new OpsError("Pass --expect-active <versionId>.", 2);
 
     const project = createIsolatedProject({
       r2_buckets: [

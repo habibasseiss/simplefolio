@@ -9,11 +9,10 @@
  */
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { assertBlankDatabase, assertMigratedTarget } from "./migration/schema";
-import { isMainModule, MigrationError, runCli } from "./migration/shared";
-import { openD1, parseTargetArgs, resolveTarget, type Target } from "./migration/target";
-import { checkLocalIntegrity } from "./migration/verify";
-import { applyMigrations, MIGRATIONS_DIR } from "./migration/wrangler";
+import { assertBlankDatabase, assertMigratedTarget, checkLocalIntegrity } from "./ops/schema";
+import { isMainModule, OpsError, runCli } from "./ops/shared";
+import { openD1, parseTargetArgs, resolveTarget, type Target } from "./ops/target";
+import { applyMigrations, MIGRATIONS_DIR } from "./ops/wrangler";
 import {
   BACKUP_TABLES,
   digests,
@@ -91,12 +90,12 @@ export async function runRestoreCli(
     const started = Date.now();
     const args = parseTargetArgs(argv);
     if (args.target === "local" && !args.persistTo) {
-      throw new MigrationError("A restore needs an explicit --persist-to.", 2);
+      throw new OpsError("A restore needs an explicit --persist-to.", 2);
     }
     const key = parseKey((options.env ?? process.env).BACKUP_ENCRYPTION_KEY);
     const target = await resolveTarget(args, options.configPath);
     if (target.kind === "remote" && !args.confirmInactive) {
-      throw new MigrationError("Pass --confirm-inactive once nothing serves or writes to this database.", 2);
+      throw new OpsError("Pass --confirm-inactive once nothing serves or writes to this database.", 2);
     }
     const { manifest, snapshot, tables } = openBackup(resolve(args.from), key);
     console.log(
@@ -105,14 +104,14 @@ export async function runRestoreCli(
     // A local target is a rehearsal; a remote one is a real environment.
     if (target.kind === "remote") {
       if (!isEnvironmentName(target.env) || manifest.environment !== target.env) {
-        throw new MigrationError(`A ${manifest.environment} backup cannot be restored into ${target.env}.`, 2);
+        throw new OpsError(`A ${manifest.environment} backup cannot be restored into ${target.env}.`, 2);
       }
       const lookUp = options.remoteId ?? remoteDatabaseId;
       if (
         !isDatabaseName(target.env, target.databaseName) ||
         (await lookUp(target.databaseName)) !== target.databaseId
       ) {
-        throw new MigrationError(
+        throw new OpsError(
           `The account has no ${target.env} database ${target.databaseName} with that UUID.`,
           2,
         );
@@ -120,7 +119,7 @@ export async function runRestoreCli(
     }
     const migrations = readdirSync(MIGRATIONS_DIR).filter((n) => n.endsWith(".sql")).sort();
     if (snapshot.migrations.join() !== migrations.join()) {
-      throw new MigrationError(
+      throw new OpsError(
         "The backup's migration ledger differs from this checkout. Restore with the release that wrote it.",
       );
     }
@@ -133,18 +132,18 @@ export async function runRestoreCli(
       await writeSnapshot(d1.binding, snapshot);
       const restored = digests(await readTables(d1.binding));
       if (JSON.stringify(restored) !== JSON.stringify(tables)) {
-        throw new MigrationError("Restored rows differ from the backup. Discard this database.");
+        throw new OpsError("Restored rows differ from the backup. Discard this database.");
       }
       const orphans = await d1.binding.prepare("PRAGMA foreign_key_check").all();
       const quick = await d1.binding.prepare("PRAGMA quick_check").first<{ quick_check: string }>();
       if (orphans.results.length > 0 || quick?.quick_check !== "ok") {
-        throw new MigrationError("The restored database failed its integrity checks.");
+        throw new OpsError("The restored database failed its integrity checks.");
       }
     } finally {
       await d1.dispose();
     }
     if (target.kind === "local" && checkLocalIntegrity(target.persistTo).length > 0) {
-      throw new MigrationError("integrity_check failed on the restored database.");
+      throw new OpsError("integrity_check failed on the restored database.");
     }
     for (const table of BACKUP_TABLES) {
       console.log(`${table}: ${tables[table].count} rows restored and matched`);

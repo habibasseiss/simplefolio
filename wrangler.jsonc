@@ -40,7 +40,6 @@
   "vars": {
     "CURRENCIES": "USD,BRL",
     "NRA_TAX": "0.30",
-    "MAINTENANCE_MODE": "false",
     "CRON_INTERNAL_ONLY": "true"
   },
   // Named environments. Bindings and vars are not inherited, so each repeats them.
@@ -69,7 +68,6 @@
       "vars": {
         "CURRENCIES": "USD,BRL",
         "NRA_TAX": "0.30",
-        "MAINTENANCE_MODE": "false",
         "CRON_INTERNAL_ONLY": "true"
       }
     },
@@ -96,7 +94,6 @@
       "vars": {
         "CURRENCIES": "USD,BRL",
         "NRA_TAX": "0.30",
-        "MAINTENANCE_MODE": "false",
         "CRON_INTERNAL_ONLY": "true"
       }
     }

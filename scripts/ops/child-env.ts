@@ -3,7 +3,7 @@
  * allowlist: a credential reaches only the tool that needs it.
  */
 import { join } from "node:path";
-import { sanitizedEnv } from "../migration/wrangler";
+import { sanitizedEnv } from "./wrangler";
 
 type Source = Record<string, string | undefined>;
 

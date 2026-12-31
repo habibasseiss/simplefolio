@@ -16,7 +16,6 @@ function stripJsoncComments(source: string): string {
 
 beforeEach(() => {
   vi.unstubAllEnvs();
-  vi.stubEnv("MAINTENANCE_MODE", "false");
   vi.stubEnv("CRON_INTERNAL_ONLY", "true");
 });
 
@@ -156,7 +155,7 @@ describe("src/proxy.ts", () => {
     ).toBe(403);
   });
 
-  it("allows internal service-binding POST to /api/cron/sync when not in maintenance mode", () => {
+  it("allows internal service-binding POST to /api/cron/sync", () => {
     const response = proxy(
       new NextRequest("https://cron.simplefolio.internal/api/cron/sync", {
         method: "POST",
@@ -167,41 +166,7 @@ describe("src/proxy.ts", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
   });
 
-  it("denies all mutating methods (including Server Action POSTs and internal cron) with 503 during maintenance mode while allowing reads", () => {
-    vi.stubEnv("MAINTENANCE_MODE", "true");
-
-    const mutatingRequests = [
-      new NextRequest("https://portfolio.example.com/accounts/new", {
-        method: "POST",
-        headers: { "next-action": "abc123" },
-      }),
-      new NextRequest("https://portfolio.example.com/transactions/tx-1", {
-        method: "POST",
-        headers: { "next-action": "def456" },
-      }),
-      new NextRequest("https://portfolio.example.com/api/agent/portfolio", {
-        method: "PUT",
-      }),
-      new NextRequest("https://portfolio.example.com/api/agent/portfolio", {
-        method: "PATCH",
-      }),
-      new NextRequest("https://portfolio.example.com/api/agent/portfolio", {
-        method: "DELETE",
-      }),
-      new NextRequest("https://cron.simplefolio.internal/api/cron/sync", {
-        method: "POST",
-        headers: { authorization: "Bearer valid-secret" },
-      }),
-    ];
-
-    for (const req of mutatingRequests) {
-      const response = proxy(req);
-      expect(response.status).toBe(503);
-      expect(response.headers.get("x-maintenance-mode")).toBe("active");
-      expect(response.headers.get("retry-after")).toBe("300");
-      expect(response.headers.get("cache-control")).toContain("no-store");
-    }
-
+  it("allows reads of pages and API routes without shared caching", () => {
     const readRequests = [
       new NextRequest("https://portfolio.example.com/dashboard", { method: "GET" }),
       new NextRequest("https://portfolio.example.com/accounts", { method: "HEAD" }),
@@ -269,7 +234,6 @@ describe("hardening invariants across next.config.ts, workers/sync, and Wrangler
 
     expect((appCfg.vars as Record<string, unknown>)?.CURRENCIES).toBe("USD,BRL");
     expect((appCfg.vars as Record<string, unknown>)?.NRA_TAX).toBe("0.30");
-    expect((appCfg.vars as Record<string, unknown>)?.MAINTENANCE_MODE).toBe("false");
     expect((appCfg.vars as Record<string, unknown>)?.CRON_INTERNAL_ONLY).toBe("true");
 
     expect((syncCfg.triggers as { crons: string[] }).crons).toEqual([]);
