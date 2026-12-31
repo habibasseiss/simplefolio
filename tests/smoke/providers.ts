@@ -31,8 +31,12 @@ const KNOWN_SYMBOL = "AAPL";
 const KNOWN_FX_CURRENCY = "BRL";
 const KNOWN_HISTORY_FROM = new Date("2020-08-01T00:00:00.000Z");
 const KNOWN_DIVIDENDS_FROM = new Date("2024-01-01T00:00:00.000Z");
-const KNOWN_PTAX_FROM = new Date("2024-03-11T00:00:00.000Z");
-const KNOWN_PTAX_TO = new Date("2024-03-15T00:00:00.000Z");
+const KNOWN_PTAX_DATES = [11, 12, 13, 14, 15].map(
+  (day) => new Date(Date.UTC(2024, 2, day)),
+);
+/** Good Friday, a bank holiday: the rate of the day before applies. */
+const KNOWN_PTAX_HOLIDAY = "2024-03-29";
+const KNOWN_PTAX_HOLIDAY_RATE_DATE = "2024-03-28";
 const KNOWN_PTAX_DATE = "2024-03-15";
 
 /**
@@ -93,6 +97,8 @@ export interface ProbeSummaryMap {
     usdCount: number;
     eurCount: number;
     usdKnownDate: typeof KNOWN_PTAX_DATE;
+    holidayRequested: typeof KNOWN_PTAX_HOLIDAY;
+    holidayRateDate: typeof KNOWN_PTAX_HOLIDAY_RATE_DATE;
     usdBuy: number;
     usdSell: number;
     eurBuy: number;
@@ -141,8 +147,7 @@ export interface ProviderProbeDeps {
   fetchUsdRate: (currency: string) => Promise<number>;
   fetchPtaxRates: (
     currency: string,
-    from: Date,
-    to: Date,
+    dates: readonly Date[],
   ) => Promise<Map<string, PtaxRate>>;
 }
 
@@ -274,6 +279,8 @@ const ptaxSummarySchema = z
     usdCount: z.number().int().min(5),
     eurCount: z.number().int().min(5),
     usdKnownDate: z.literal(KNOWN_PTAX_DATE),
+    holidayRequested: z.literal(KNOWN_PTAX_HOLIDAY),
+    holidayRateDate: z.literal(KNOWN_PTAX_HOLIDAY_RATE_DATE),
     usdBuy: z.number().finite().positive(),
     usdSell: z.number().finite().positive(),
     eurBuy: z.number().finite().positive(),
@@ -768,13 +775,11 @@ export async function runProviderProbes(
       async () => {
         const usdRates = await resolvedDeps.fetchPtaxRates(
           "USD",
-          KNOWN_PTAX_FROM,
-          KNOWN_PTAX_TO,
+          KNOWN_PTAX_DATES,
         );
         const eurRates = await resolvedDeps.fetchPtaxRates(
           "EUR",
-          KNOWN_PTAX_FROM,
-          KNOWN_PTAX_TO,
+          KNOWN_PTAX_DATES,
         );
 
         const validateSeries = (label: string, rates: Map<string, PtaxRate>) => {
@@ -809,11 +814,25 @@ export async function runProviderProbes(
         const usdKnown = validateSeries("USD", usdRates);
         const eurKnown = validateSeries("EUR", eurRates);
 
+        const holidayRates = await resolvedDeps.fetchPtaxRates("USD", [
+          new Date(KNOWN_PTAX_HOLIDAY),
+        ]);
+        if (
+          holidayRates.size !== 1 ||
+          !holidayRates.has(KNOWN_PTAX_HOLIDAY_RATE_DATE)
+        ) {
+          throw new Error(
+            `PTAX holiday ${KNOWN_PTAX_HOLIDAY} did not return the rate of ${KNOWN_PTAX_HOLIDAY_RATE_DATE}`,
+          );
+        }
+
         return {
           range: "2024-03-11..2024-03-15",
           usdCount: usdRates.size,
           eurCount: eurRates.size,
           usdKnownDate: KNOWN_PTAX_DATE,
+          holidayRequested: KNOWN_PTAX_HOLIDAY,
+          holidayRateDate: KNOWN_PTAX_HOLIDAY_RATE_DATE,
           usdBuy: usdKnown.buy,
           usdSell: usdKnown.sell,
           eurBuy: eurKnown.buy,

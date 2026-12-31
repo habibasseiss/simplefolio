@@ -940,8 +940,12 @@ database and calls no provider.
   `wrangler.jsonc`; ignored files such as `private/` do not.
 
 **1. Record provider data.** This step, and only this one, calls Yahoo and
-PTAX, sending the export's symbols, currencies and date ranges from your
-machine. It reads the export it will be compared with, so record after that
+PTAX, sending the export's symbols, currencies and dates from your machine.
+PTAX is read through BrasilAPI, one request per needed day: each non-BRL trade
+day, sale settlement day and recorded dividend ex-day that is past and that the
+export has no PTAX rate for. A day without a rate or a refused request ends the
+recording. The comparison exits 2 if a release asks for a past day that was not
+recorded. It reads the export it will be compared with, so record after that
 export: during cutover, after section 11, step 3. **Never reuse the rehearsal
 recording**, or that of an earlier export. The commands below show the cutover
 paths; a rehearsal uses its own export, recording and output paths.

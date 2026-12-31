@@ -10,6 +10,7 @@ import {
   findTransactionsWithoutSnapshot,
   setFxSnapshot,
 } from "@/data/transactions";
+import { PtaxFetchError } from "@/domain/transaction/ptax";
 import { fetchPtaxRates } from "@/integrations/ptax";
 import { backfillFxSnapshots, getPtaxSnapshot, syncPtaxRates } from "../ptax";
 
@@ -62,7 +63,7 @@ describe("syncPtaxRates", () => {
     });
   });
 
-  it("requests only missing dates, in one call that starts 7 days earlier", async () => {
+  it("requests exactly the missing dates", async () => {
     trades("2025-03-03", THURSDAY, HOLIDAY);
     vi.mocked(loadPtaxRates).mockResolvedValue(table("2025-03-03"));
     expect(await syncPtaxRates("u")).toEqual({
@@ -70,15 +71,43 @@ describe("syncPtaxRates", () => {
       skipped: 1,
       errors: [],
     });
-    expect(fetchPtaxRates).toHaveBeenCalledExactlyOnceWith(
-      "USD",
-      day("2025-04-10"),
+    expect(fetchPtaxRates).toHaveBeenCalledExactlyOnceWith("USD", [
+      day(THURSDAY),
       day(HOLIDAY),
-    );
+    ]);
     // The holiday takes the previous trading day's rate under its own date
     expect(savePtaxRates).toHaveBeenCalledWith([
       { date: day(THURSDAY), currency: "USD", ...storedRate },
       { date: day(HOLIDAY), currency: "USD", ...storedRate },
+    ]);
+  });
+
+  it("reports nothing when only today and future dates are missing", async () => {
+    trades(TODAY, "2025-04-23");
+    vi.mocked(fetchPtaxRates).mockResolvedValue(new Map());
+    expect(await syncPtaxRates("u")).toEqual({
+      synced: 0,
+      skipped: 2,
+      errors: [],
+    });
+  });
+
+  it("stores partial rates, then reports, without lending them to unanswered dates", async () => {
+    trades(THURSDAY, HOLIDAY);
+    vi.mocked(fetchPtaxRates).mockRejectedValue(
+      new PtaxFetchError(
+        "PTAX request for USD: 2025-04-21 failed: 429",
+        new Map([[THURSDAY, rate]]),
+        new Set([HOLIDAY]),
+      ),
+    );
+    expect(await syncPtaxRates("u")).toEqual({
+      synced: 1,
+      skipped: 1,
+      errors: ["USD: PTAX request for USD: 2025-04-21 failed: 429"],
+    });
+    expect(savePtaxRates).toHaveBeenCalledExactlyOnceWith([
+      { date: day(THURSDAY), currency: "USD", ...storedRate },
     ]);
   });
 

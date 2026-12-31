@@ -5,13 +5,14 @@
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { toIsoDate } from "../../src/domain/dates";
 import { MigrationError, type Dataset } from "../migration/shared";
 
 const isoDate = z.iso.date();
 const positive = z.number().finite().positive();
 
 const recordingSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   recordedAt: z.iso.datetime(),
   /** Per Yahoo equity: the full dividend history, per share. */
   dividends: z.record(
@@ -31,10 +32,20 @@ const recordingSchema = z.strictObject({
       z.strictObject({ date: isoDate, close: positive, currency: z.string() }),
     ),
   ),
-  /** Per currency of a non-BRL account: PTAX closing rates. */
+  /**
+   * Per currency of a non-BRL account: each day asked for, with the PTAX closing
+   * rate that applies to it and the day that rate was published.
+   */
   ptax: z.record(
     z.string(),
-    z.array(z.strictObject({ date: isoDate, buy: positive, sell: positive })),
+    z.array(
+      z.strictObject({
+        requested: isoDate,
+        date: isoDate,
+        buy: positive,
+        sell: positive,
+      }),
+    ),
   ),
 });
 
@@ -147,12 +158,36 @@ export function replayProviders(recording: Recording) {
         },
       },
       "@/integrations/ptax": {
-        fetchPtaxRates: async (currency: string, from: Date, to: Date) =>
-          new Map(
-            read(recording.ptax, currency)
-              .filter((rate) => day(rate.date) >= from && day(rate.date) <= to)
-              .map(({ date, buy, sell }) => [date, { buy, sell }]),
-          ),
+        // The legacy release asks for a range, the new one for single days.
+        fetchPtaxRates: async (
+          currency: string,
+          dates: Date | readonly Date[],
+          to?: Date,
+        ) => {
+          const recorded = read(recording.ptax, currency);
+          let answer: typeof recorded;
+          if (dates instanceof Date) {
+            answer = recorded.filter(
+              (rate) => day(rate.date) >= dates && day(rate.date) <= to!,
+            );
+          } else {
+            const today = toIsoDate(new Date());
+            // As the client does, today and later are left without a rate.
+            answer = dates
+              .map(toIsoDate)
+              .filter((date) => date < today)
+              .map((date) => {
+                const rate = recorded.find((entry) => entry.requested === date);
+                if (rate) return rate;
+                // Another day's rate is not an answer for this one.
+                misses++;
+                throw new Error("Not in the provider recording.");
+              });
+          }
+          return new Map(
+            answer.map(({ date, buy, sell }) => [date, { buy, sell }]),
+          );
+        },
       },
     },
   };

@@ -1,65 +1,150 @@
-import { toIsoDate } from "@/domain/dates";
+import { z } from "zod";
+import { addDays, toIsoDate } from "@/domain/dates";
+import {
+  PTAX_LOOKBACK_DAYS,
+  PTAX_MAX_DATES_PER_RUN,
+  PtaxFetchError,
+  type PtaxRate,
+} from "@/domain/transaction/ptax";
+
+export type { PtaxRate };
 
 /**
- * Client for the Banco Central do Brasil PTAX API.
- * Responses are not HTTP-cached: today's rate is published during the day, and
- * the `FxRateHistory` table already stores everything we fetch.
+ * Banco Central do Brasil PTAX rates, read through BrasilAPI because the
+ * official API refuses requests from Cloudflare Workers.
+ * Responses are not HTTP-cached: the `FxRateHistory` table already stores
+ * everything we fetch.
  */
-const BASE_URL =
-  "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata";
+const BASE_URL = "https://brasilapi.com.br/api/cambio/v1/cotacao";
 
-export interface PtaxRate {
-  buy: number;
-  sell: number;
+const CLOSING_BULLETIN = "FECHAMENTO PTAX";
+const MAX_PARALLEL_REQUESTS = 2;
+const TIMEOUT_MS = 15_000;
+/** Refused or throttled: asking again would only make it worse. */
+const STOP_STATUSES = new Set([403, 429]);
+
+const responseSchema = z.object({
+  moeda: z.string(),
+  data: z.iso.date(),
+  cotacoes: z.array(z.looseObject({ tipo_boletim: z.string() })),
+});
+
+const closingSchema = z.object({
+  cotacao_compra: z.number().finite().positive(),
+  cotacao_venda: z.number().finite().positive(),
+});
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`failed: ${status}`);
+  }
 }
 
-interface PtaxRow {
-  cotacaoCompra: number;
-  cotacaoVenda: number;
-  /** e.g. "2024-03-15 13:07:42.923" */
-  dataHoraCotacao: string;
-  /** Absent on the USD endpoint, which only returns closing rates. */
-  tipoBoletim?: string;
-}
+/** The closing rate that applies to `isoDate`, and the day it was published. */
+async function fetchRate(currency: string, isoDate: string) {
+  const response = await fetch(
+    `${BASE_URL}/${encodeURIComponent(currency)}/${isoDate}`,
+    {
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; PortfolioSync/1.0)",
+      },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    },
+  );
+  if (!response.ok) throw new HttpError(response.status);
 
-/** The API expects quoted 'MM-DD-YYYY' dates. */
-function formatParam(date: Date): string {
-  const [year, month, day] = toIsoDate(date).split("-");
-  return `'${month}-${day}-${year}'`;
-}
+  const body = responseSchema.safeParse(
+    await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) throw new Error("returned invalid JSON");
+      throw error;
+    }),
+  );
+  if (!body.success) throw new Error("returned an unexpected response");
 
-function buildUrl(currency: string, from: Date, to: Date): string {
-  const range = `@dataInicial=${formatParam(from)}&@dataFinalCotacao=${formatParam(to)}&$format=json`;
-  const rangeArgs =
-    "dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao";
-  return currency === "USD"
-    ? `${BASE_URL}/CotacaoDolarPeriodo(${rangeArgs})?${range}`
-    : `${BASE_URL}/CotacaoMoedaPeriodo(moeda=@moeda,${rangeArgs})?@moeda='${encodeURIComponent(currency)}'&${range}`;
+  const { moeda, data, cotacoes } = body.data;
+  if (moeda !== currency) throw new Error("returned another currency");
+  const oldest = toIsoDate(addDays(new Date(isoDate), -PTAX_LOOKBACK_DAYS));
+  if (data > isoDate || data < oldest) {
+    throw new Error(`returned a rate of ${data}, outside the accepted days`);
+  }
+  const closing = cotacoes.filter(
+    (row) => row.tipo_boletim === CLOSING_BULLETIN,
+  );
+  if (closing.length !== 1) {
+    throw new Error(`returned ${closing.length} closing rates`);
+  }
+  const rate = closingSchema.safeParse(closing[0]);
+  if (!rate.success) throw new Error("returned an invalid closing rate");
+
+  return {
+    date: data,
+    rate: { buy: rate.data.cotacao_compra, sell: rate.data.cotacao_venda },
+  };
 }
 
 /**
- * Official closing rates for `currency`/BRL, keyed by ISO date. Weekends and
- * Brazilian holidays are absent.
+ * Official closing rates for `currency`/BRL that apply to `dates`, keyed by the
+ * ISO date they were published on: weekends and holidays get the business day
+ * before. Today and future dates are not requested, as there is no rate yet.
+ * Throws `PtaxFetchError`, holding the rates it did get, when a date fails or
+ * is left for the next run.
  */
 export async function fetchPtaxRates(
   currency: string,
-  from: Date,
-  to: Date,
+  dates: readonly Date[],
 ): Promise<Map<string, PtaxRate>> {
-  const response = await fetch(buildUrl(currency, from, to), {
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw new Error(`PTAX request for ${currency} failed: ${response.status}`);
-  }
+  const today = toIsoDate(new Date());
+  const past = [...new Set(dates.map(toIsoDate))]
+    .filter((date) => date < today)
+    .sort();
+  // Oldest first, so that successive runs make progress.
+  const queue = past.slice(0, PTAX_MAX_DATES_PER_RUN);
 
-  const { value } = (await response.json()) as { value: PtaxRow[] };
-  return new Map(
-    value
-      .filter((row) => (row.tipoBoletim ?? "Fechamento") === "Fechamento")
-      .map((row) => [
-        row.dataHoraCotacao.slice(0, 10),
-        { buy: row.cotacaoCompra, sell: row.cotacaoVenda },
-      ]),
-  );
+  const rates = new Map<string, PtaxRate>();
+  const unresolved = new Set(past);
+  const failures: string[] = [];
+  let next = 0;
+  let stopped = false;
+  let status: number | undefined;
+
+  async function worker() {
+    while (!stopped && next < queue.length) {
+      const isoDate = queue[next++];
+      try {
+        const { date, rate } = await fetchRate(currency, isoDate);
+        rates.set(date, rate);
+        unresolved.delete(isoDate);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const failure = `${isoDate} ${reason}`;
+        if (error instanceof HttpError && STOP_STATUSES.has(error.status)) {
+          stopped = true;
+          failures.unshift(failure);
+          status = error.status;
+        } else {
+          // The status belongs to the failure that gets reported: the first.
+          if (failures.length === 0 && error instanceof HttpError) {
+            status = error.status;
+          }
+          failures.push(failure);
+        }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: MAX_PARALLEL_REQUESTS }, worker));
+
+  if (unresolved.size > 0) {
+    const problem = failures.length
+      ? `: ${failures[0]}`
+      : ` is limited to ${PTAX_MAX_DATES_PER_RUN} dates per run`;
+    throw new PtaxFetchError(
+      `PTAX request for ${currency}${problem} (${unresolved.size} date(s) without an answer)`,
+      rates,
+      unresolved,
+      status,
+    );
+  }
+  return rates;
 }

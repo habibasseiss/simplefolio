@@ -74,8 +74,10 @@ function makeHealthyDeps(): ProviderProbeDeps {
     fetchPrices: async () => makeValidPrices(),
     fetchDividends: async () => makeValidDividends(),
     fetchUsdRate: async () => 5.85,
-    fetchPtaxRates: async (currency) =>
-      makeValidPtaxMap(currency === "USD" ? 4.98 : 5.42),
+    fetchPtaxRates: async (currency, dates) =>
+      dates.length === 1
+        ? new Map([["2024-03-28", { buy: 4.99, sell: 4.9962 }]])
+        : makeValidPtaxMap(currency === "USD" ? 4.98 : 5.42),
   };
 }
 
@@ -238,6 +240,18 @@ describe("runProviderProbes", () => {
     const serialized = JSON.stringify(report);
     expect(serialized).not.toContain(syntheticSecret);
     expect(serialized).toContain("[REDACTED]");
+  });
+});
+
+describe("PTAX holiday probe", () => {
+  it("fails when a holiday does not take the previous day's rate", async () => {
+    const report = await runProviderProbes({
+      ...makeHealthyDeps(),
+      fetchPtaxRates: async () => makeValidPtaxMap(4.98),
+    });
+    expect(report.probes.find((p) => p.name === "ptax")?.error).toContain(
+      "PTAX holiday 2024-03-29",
+    );
   });
 });
 
@@ -551,7 +565,7 @@ describe("probeWorker", () => {
       ...makeHealthyDeps(),
       fetchPtaxRates: async () => {
         throw new Error(
-          "PTAX 503 with leaked token my-private-token from https://u:p@olinda.bcb.gov.br",
+          "PTAX 503 with leaked token my-private-token from https://u:p@brasilapi.com.br",
         );
       },
     });

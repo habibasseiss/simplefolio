@@ -26,7 +26,12 @@ import {
   financialSummary,
   ledgerChanges,
 } from "../../scripts/first-sync/diff";
-import { runRecordCli, type Fetchers } from "../../scripts/first-sync/record";
+import {
+  record,
+  runRecordCli,
+  type Fetchers,
+} from "../../scripts/first-sync/record";
+import { replayProviders } from "../../scripts/first-sync/recording";
 import { exportSnapshot, writeExport } from "../../scripts/migration/export-pg";
 import type { Dataset } from "../../scripts/migration/shared";
 import { createLegacyPg, insertRow } from "../parity/pg-source";
@@ -55,6 +60,20 @@ const DIVIDENDS: Record<string, ReturnType<typeof pay>[]> = {
   [ORDINARY]: [pay("2024-06-03"), pay("2024-07-01")],
 };
 
+const HOLIDAYS = new Set(["2024-01-01", "2024-03-29", "2025-01-01"]);
+
+/** The business day whose closing rate BrasilAPI answers for `date`. */
+function published(date: Date): string {
+  const at = new Date(date);
+  while (
+    at.getUTCDay() % 6 === 0 ||
+    HOLIDAYS.has(at.toISOString().slice(0, 10))
+  ) {
+    at.setUTCDate(at.getUTCDate() - 1);
+  }
+  return at.toISOString().slice(0, 10);
+}
+
 const fetchers: Fetchers = {
   fetchDividends: async (symbol) => DIVIDENDS[symbol],
   fetchPrices: async () =>
@@ -63,13 +82,8 @@ const fetchers: Fetchers = {
       close: 10,
       currency: "USD",
     })),
-  fetchPtaxRates: async (_currency, from) => {
-    const rates = new Map<string, { buy: number; sell: number }>();
-    for (let time = +from; time <= +day("2025-01-15"); time += 86_400_000) {
-      rates.set(new Date(time).toISOString().slice(0, 10), { buy: 5, sell: 5.1 });
-    }
-    return rates;
-  },
+  fetchPtaxRates: async (_currency, dates) =>
+    new Map(dates.map((date) => [published(date), { buy: 5, sell: 5.1 }])),
 };
 
 async function seed() {
@@ -168,6 +182,12 @@ describe("first sync comparison", () => {
     expect(report.next.held).toMatchObject([{ symbol: OLDER_PAIR }]);
     expect(report.legacy.held).toEqual([]);
     expect(report.differences.held).toHaveLength(1);
+    expect([report.legacy.missingRates, report.next.missingRates]).toEqual([0, 0]);
+    expect(
+      report.differences.marketData.filter((d: { figure: string }) =>
+        d.figure.endsWith("| 2024-01-01"),
+      ),
+    ).toEqual([]);
     const figures = report.differences.positionsAndIncome.map(
       (d: { figure: string }) => d.figure,
     );
@@ -220,6 +240,19 @@ describe("first sync comparison", () => {
     },
   );
 
+  it("compares nothing when a release asks for an unrecorded day", async () => {
+    const recording = JSON.parse(readFileSync(provider, "utf8"));
+    // The sale's settlement day.
+    recording.ptax.USD = recording.ptax.USD.filter(
+      (entry: { requested: string }) => entry.requested !== "2025-01-02",
+    );
+    const file = join(root, "uncovered.json");
+    writeFileSync(file, JSON.stringify(recording));
+    const out = join(root, "run-uncovered");
+    expect(await compare(out, file)).toBe(2);
+    expect(readdirSync(out)).toEqual([]);
+  });
+
   it("hashes the tie order the new release was given", async () => {
     const file = join(exported, "tie-order.json");
     writeFileSync(file, '{"schemaVersion":1,"groups":[]}\n');
@@ -244,6 +277,148 @@ describe("first sync comparison", () => {
     writeFileSync(file, original.replace('"quantity": 100', '"quantity": 101'));
     expect(await compare(join(root, "altered"))).toBe(2);
     writeFileSync(file, original);
+  });
+});
+
+describe("recorded PTAX", () => {
+  type Trade = [type: string, date: string, symbol?: string];
+  const synthetic = (trades: Trade[], stored: [string, string][] = []) =>
+    ({
+      accounts: [
+        { id: "usd", currency: "USD" },
+        { id: "brl", currency: "BRL" },
+      ],
+      transactions: [
+        ...trades.map(([type, date, symbol = ORDINARY]) => ({
+          accountId: "usd",
+          type,
+          symbol,
+          date: +day(date),
+          instrumentType: "EQUITY",
+          instrumentProvider: "YAHOO",
+        })),
+        {
+          accountId: "brl",
+          type: "BUY",
+          symbol: "ZZLOCAL",
+          date: +day("2024-05-06"),
+          instrumentType: "STOCK",
+          instrumentProvider: "YAHOO",
+        },
+      ],
+      fx_rate_history: stored.map(([date, source]) => ({
+        currency: "USD",
+        source,
+        date: +day(date),
+      })),
+    }) as unknown as Dataset;
+
+  async function recorded(
+    dataset: Dataset,
+    dividends: string[] = [],
+    now = day("2024-12-01"),
+  ) {
+    const batches: string[][] = [];
+    const recording = await record(
+      dataset,
+      {
+        ...fetchers,
+        fetchDividends: async () => dividends.map((date) => pay(date)),
+        fetchPtaxRates: async (currency, dates) => {
+          batches.push(dates.map((date) => date.toISOString().slice(0, 10)));
+          return fetchers.fetchPtaxRates(currency, dates);
+        },
+      },
+      now,
+    );
+    return { recording, batches, asked: batches.flat().sort() };
+  }
+
+  it("asks only for trade days, settlement days and recorded ex-dates", async () => {
+    const { asked } = await recorded(
+      synthetic([
+        ["BUY", "2024-03-05"],
+        ["SELL", "2024-06-03"],
+      ]),
+      // The first is from before the first trade: it is never imported.
+      ["2024-02-01", "2024-07-01"],
+    );
+    expect(asked).toEqual([
+      "2024-03-05",
+      "2024-06-03",
+      "2024-06-04",
+      "2024-07-01",
+    ]);
+  });
+
+  it("skips days the export already has a PTAX rate for, today and later", async () => {
+    const { asked, recording } = await recorded(
+      synthetic(
+        [
+          ["BUY", "2024-03-05"],
+          ["BUY", "2024-03-06"],
+          ["BUY", "2024-03-07"],
+          ["SELL", "2024-07-01"],
+        ],
+        [
+          ["2024-03-05", "PTAX"],
+          ["2024-03-06", "OTHER"],
+        ],
+      ),
+      ["2024-08-01"],
+      day("2024-07-01"),
+    );
+    expect(asked).toEqual(["2024-03-06", "2024-03-07"]);
+    expect(Object.keys(recording.ptax)).toEqual(["USD"]);
+  });
+
+  it("asks in batches the client accepts", async () => {
+    const trades = Array.from(
+      { length: 22 },
+      (_, i): Trade => ["BUY", `2024-05-${String(i + 1).padStart(2, "0")}`],
+    );
+    const { batches } = await recorded(synthetic(trades));
+    expect(batches.map((batch) => batch.length)).toEqual([20, 2]);
+  });
+
+  it("fails when a day gets no rate", async () => {
+    await expect(
+      record(synthetic([["BUY", "2024-03-05"]]), {
+        ...fetchers,
+        fetchPtaxRates: async () => new Map(),
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("gives a holiday the same rate in both releases", async () => {
+    const { recording } = await recorded(synthetic([["BUY", "2024-03-29"]]));
+    const replay = replayProviders(recording);
+    const { fetchPtaxRates } = replay.modules["@/integrations/ptax"];
+    const expected = [["2024-03-28", { buy: 5, sell: 5.1 }]];
+    // The legacy release asks for a range from a week before.
+    expect([
+      ...(await fetchPtaxRates("USD", day("2024-03-22"), day("2024-03-29"))),
+    ]).toEqual(expected);
+    expect([...(await fetchPtaxRates("USD", [day("2024-03-29")]))]).toEqual(
+      expected,
+    );
+    expect(replay.misses()).toBe(0);
+  });
+
+  it("rejects a past day that was not recorded, but not today or later", async () => {
+    const { recording } = await recorded(synthetic([["BUY", "2024-03-05"]]));
+    const replay = replayProviders(recording);
+    const { fetchPtaxRates } = replay.modules["@/integrations/ptax"];
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    expect(await fetchPtaxRates("USD", [new Date(), tomorrow])).toEqual(
+      new Map(),
+    );
+    expect(replay.misses()).toBe(0);
+    // A rate of the day before is recorded, and must not be lent.
+    await expect(
+      fetchPtaxRates("USD", [day("2024-03-05"), day("2024-03-06")]),
+    ).rejects.toThrow();
+    expect(replay.misses()).toBe(1);
   });
 });
 

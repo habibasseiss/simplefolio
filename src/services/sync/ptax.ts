@@ -10,17 +10,15 @@ import {
   findTransactionsWithoutSnapshot,
   setFxSnapshot,
 } from "@/data/transactions";
-import { addDays, toUtcMidnight } from "@/domain/dates";
+import { toIsoDate, toUtcMidnight } from "@/domain/dates";
 import {
   buildFxSnapshot,
   type FxSnapshots,
 } from "@/domain/transaction/fx-snapshots.types";
+import { PTAX_LOOKBACK_DAYS, PtaxFetchError } from "@/domain/transaction/ptax";
 import { fetchPtaxRates } from "@/integrations/ptax";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { buildSafeSyncErrorLog, sanitizeErrorDetail } from "./report";
-
-/** Covers weekends and the longest Brazilian bank holidays. */
-export const PTAX_LOOKBACK_DAYS = 7;
 
 const MAX_PARALLEL_UPDATES = 4;
 
@@ -47,9 +45,11 @@ export async function syncPtaxRates(userId: string): Promise<PtaxSyncResult> {
     if (missing.length === 0) continue;
 
     try {
-      const rates = await fetchRatesFor(currency, missing);
+      const { rates, failure } = await fetchRatesFor(currency, missing);
       result.synced += await savePtaxRates(rates);
       result.skipped += missing.length - rates.length;
+      // Reported only after what did arrive is stored.
+      if (failure) throw failure;
     } catch (error) {
       console.error(
         "[ptax]",
@@ -109,7 +109,8 @@ export async function getPtaxSnapshot(
     const stored = await findPtaxRate(currency, date);
     if (stored) return toSnapshot(currency, stored);
 
-    const rates = await fetchRatesFor(currency, [date]);
+    const { rates, failure } = await fetchRatesFor(currency, [date]);
+    if (failure) throw failure;
     if (rates.length === 0) return null;
     await savePtaxRates(rates);
     return toSnapshot(currency, rates[0]);
@@ -124,14 +125,20 @@ export async function getPtaxSnapshot(
   }
 }
 
-/** Fetches the rates of all `dates` in one request. Dates without one are absent. */
+/**
+ * Fetches the rates of `dates`. Dates without one are absent; `failure` says
+ * that some could not be asked or answered.
+ */
 async function fetchRatesFor(currency: string, dates: readonly Date[]) {
-  const times = dates.map((date) => date.getTime());
-  const fetched = await fetchPtaxRates(
-    currency,
-    addDays(new Date(Math.min(...times)), -PTAX_LOOKBACK_DAYS),
-    new Date(Math.max(...times)),
-  );
+  let fetched: Awaited<ReturnType<typeof fetchPtaxRates>>;
+  let failure: PtaxFetchError | undefined;
+  try {
+    fetched = await fetchPtaxRates(currency, dates);
+  } catch (error) {
+    if (!(error instanceof PtaxFetchError)) throw error;
+    failure = error;
+    fetched = error.rates;
+  }
   const table = new FxRateTable(
     [...fetched].map(([isoDate, { buy, sell }]) => ({
       date: new Date(isoDate),
@@ -140,10 +147,13 @@ async function fetchRatesFor(currency: string, dates: readonly Date[]) {
       sellRate: sell,
     })),
   );
-  return dates.flatMap((date) => {
-    const rate = findApplicableRate(table, currency, date);
+  const rates = dates.flatMap((date) => {
+    // An unanswered date must not borrow the rate fetched for an earlier one.
+    const exactOnly = failure?.unresolved.has(toIsoDate(date)) ?? false;
+    const rate = findApplicableRate(table, currency, date, exactOnly);
     return rate ? [{ date, currency, ...rate }] : [];
   });
+  return { rates, failure };
 }
 
 /**
@@ -154,9 +164,10 @@ function findApplicableRate(
   table: FxRateTable,
   currency: string,
   date: Date,
+  exactOnly: boolean,
 ): FxRate | null {
   const isPast = toUtcMidnight(date) < toUtcMidnight(new Date());
-  return table.find(currency, date, isPast ? PTAX_LOOKBACK_DAYS : 0);
+  return table.find(currency, date, isPast && !exactOnly ? PTAX_LOOKBACK_DAYS : 0);
 }
 
 function toSnapshot(currency: string, { buyRate, sellRate }: FxRate) {
