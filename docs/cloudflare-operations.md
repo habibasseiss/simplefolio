@@ -21,7 +21,7 @@ Related: `workers/sync/README.md` (Access, secrets, alerts),
 | App Worker | `simplefolio-staging` | `simplefolio` |
 | Sync Worker | `simplefolio-sync-staging` | `simplefolio-sync-production` |
 | Publisher | `simplefolio-tesouro-ingest-staging` | `simplefolio-tesouro-ingest-production` |
-| D1 | `simplefolio-staging` | `simplefolio-production` |
+| D1 | `simplefolio-staging` | `simplefolio` |
 | R2 | `simplefolio-tesouro-staging` | `simplefolio-tesouro-production` |
 
 Always pass `--env`. The top-level blocks in the three Wrangler configs exist
@@ -782,7 +782,7 @@ new is serving, so that is restarting the old app and exactly one cron.
    ```
 
    If step 5 or 6 fails, stop. Do not retry into a partial database. Keep the
-   failed one for diagnosis, create `simplefolio-production-<suffix>`, commit
+   failed one for diagnosis, create `simplefolio-<suffix>`, commit
    **both its name (`database_name`) and its UUID (`database_id`)** in
    `env.production` of `wrangler.jsonc`, and continue from that commit. It is a
    new release, so the approval is void: repeat step 4 on the same export and
@@ -862,7 +862,7 @@ be read, it has not passed.
    `npx wrangler whoami` shows that account.
 2. Freeze, export, test-restore and get the comparison approval (steps 1 to 4).
 3. Check the target: `npm run deploy:production -- --database-id <uuid>` passes
-   (configuration only), and through Executor the name `simplefolio-production`
+   (configuration only), and through Executor the name `simplefolio`
    maps to that D1 UUID and no Worker `simplefolio` exists.
 4. Run `migration:prepare`, `import` and `verify` (steps 5 and 6) without a token.
 5. Publication (step 7) is done; read it again, and stop if it fails:

@@ -18,8 +18,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const STAGING_ID = "11111111-2222-4333-8444-555555555555";
 const PRODUCTION_ID = "99999999-8888-4777-8666-555555555555";
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
-// The provisioned simplefolio-production database. An identifier, not a secret.
-const COMMITTED_PRODUCTION_ID = "cdf30eab-a4f1-460b-831e-00d6423713bd";
+// The provisioned simplefolio database. An identifier, not a secret.
+const COMMITTED_PRODUCTION_ID = "204488aa-b717-46f2-bf31-8f402a2a40ff";
 
 /** The reviewed configuration plus the UUIDs an operator adds. */
 function provisioned(): Configs {

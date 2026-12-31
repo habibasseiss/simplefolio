@@ -84,8 +84,8 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "simplefolio-production",
-          "database_id": "cdf30eab-a4f1-460b-831e-00d6423713bd",
+          "database_name": "simplefolio",
+          "database_id": "204488aa-b717-46f2-bf31-8f402a2a40ff",
           "migrations_dir": "migrations",
           "migrations_pattern": "migrations/*.sql"
         }

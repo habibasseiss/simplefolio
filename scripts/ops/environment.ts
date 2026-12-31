@@ -61,9 +61,13 @@ export function isEnvironmentName(value: unknown): value is EnvironmentName {
   return ENVIRONMENTS.includes(value as EnvironmentName);
 }
 
-/** A restored database needs a new name, such as `simplefolio-production-restored`. */
+/** A restored database needs a new name, such as `simplefolio-restored`. */
 export function isDatabaseName(env: EnvironmentName, value: unknown): value is string {
-  return new RegExp(`^simplefolio-${env}(-[a-z0-9]+)*$`).test(String(value));
+  const name = String(value);
+  if (env === "production") {
+    return /^simplefolio(-[a-z0-9]+)*$/.test(name) && !/^simplefolio-staging(-|$)/.test(name);
+  }
+  return new RegExp(`^simplefolio-${env}(-[a-z0-9]+)*$`).test(name);
 }
 
 export function isRealDatabaseId(value: unknown): value is string {
@@ -203,7 +207,9 @@ export function checkEnvironment(
   const db = database(app);
   need(
     isDatabaseName(env, db?.database_name),
-    `app: DB must be simplefolio-${env} or simplefolio-${env}-<suffix>.`,
+    env === "production"
+      ? "app: DB must be simplefolio or simplefolio-<suffix> (not staging)."
+      : `app: DB must be simplefolio-${env} or simplefolio-${env}-<suffix>.`,
   );
   need(
     isRealDatabaseId(db?.database_id),

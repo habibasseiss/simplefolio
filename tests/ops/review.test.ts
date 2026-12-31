@@ -48,7 +48,7 @@ function write(configs: Configs, name: string): ConfigPaths {
 
 function restored(): Configs {
   const configs = provisioned();
-  configs.app.env!.production.d1_databases![0].database_name = "simplefolio-production-restored";
+  configs.app.env!.production.d1_databases![0].database_name = "simplefolio-restored";
   return configs;
 }
 
@@ -99,7 +99,7 @@ describe("restored database names", () => {
     await remoteBackup("production", "2026-03-03T00:00:00.000Z", configs);
   });
 
-  it.each(["simplefolio-staging", "simplefolio-productionx", "other"])("refuses the name %s", (name) => {
+  it.each(["simplefolio-staging", "simplefolio-staging-restored", "simplefoliox", "other"])("refuses the name %s", (name) => {
     const configs = provisioned();
     configs.app.env!.production.d1_databases![0].database_name = name;
     expect(problemsOf(configs, "production", PRODUCTION_ID)).toContain("app: DB must be");
@@ -107,7 +107,7 @@ describe("restored database names", () => {
 });
 
 describe("exact bindings and routes", () => {
-  const prodDb = { binding: "OTHER", database_name: "simplefolio-production", database_id: PRODUCTION_ID };
+  const prodDb = { binding: "OTHER", database_name: "simplefolio", database_id: PRODUCTION_ID };
   const prodBucket = { binding: "OTHER", bucket_name: "simplefolio-tesouro-production" };
   // The cases add keys that the typed configs do not declare.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -116,7 +116,7 @@ describe("exact bindings and routes", () => {
     ["a second D1 on the app", (c) => c.app.env.staging.d1_databases.push(prodDb)],
     ["a second R2 on the app", (c) => c.app.env.staging.r2_buckets.push(prodBucket)],
     ["D1 on the publisher", (c) => (c.publisher.env.staging.d1_databases = [prodDb])],
-    ["a second service on sync", (c) => c.sync.env.staging.services.push({ binding: "X", service: "simplefolio-production" })],
+    ["a second service on sync", (c) => c.sync.env.staging.services.push({ binding: "X", service: "simplefolio" })],
     ["an unexpected binding type", (c) => (c.app.env.staging.kv_namespaces = [{ binding: "K", id: "x" }])],
     ["an inherited sync route", (c) => (c.sync.routes = [{ pattern: "x.example", custom_domain: true }])],
     ["an inherited app route", (c) => (c.app.route = "x.example/*")],
@@ -444,7 +444,7 @@ describe("rollback database binding", () => {
     ["the deployed version binds another database", { deployed: { deployed: RESTORED_ID, target: STAGING_ID } }],
     ["both bind a database that was not expected", { deployed: { deployed: RESTORED_ID, target: RESTORED_ID } }],
     ["no expected database is given", { variables: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } }],
-    ["the database is another environment's", { name: "simplefolio-production" }],
+    ["the database is another environment's", { name: "simplefolio" }],
     ["the account does not know the database", { name: null }],
   ])("refuses when %s", async (_case, options) => {
     expect(await attempt(options)).toEqual({ code: 2, rolledBack: 0 });
