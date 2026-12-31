@@ -1,7 +1,8 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
-import { useEffect, useRef, useState } from "react";
+import { useClickOutside } from "@/hooks/use-click-outside";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface SymbolResult {
   ticker: string;
@@ -14,26 +15,19 @@ interface SymbolComboboxProps {
   defaultName?: string;
 }
 
-export function SymbolCombobox({
-  defaultValue = "",
-  defaultName = "",
-}: SymbolComboboxProps) {
+/** The query, and what it finds. Only typing starts a search. */
+function useSymbolSearch(defaultValue: string) {
   const [query, setQuery] = useState(defaultValue.toUpperCase());
   const [results, setResults] = useState<SymbolResult[]>([]);
-  const [selectedName, setSelectedName] = useState(defaultName);
-  const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only search after the user has interacted with the input
   const isDirtyRef = useRef(false);
-
-  // Derive open state from results — avoids synchronous setState in effects
-  const isOpen = results.length > 0;
 
   useEffect(() => {
     if (!isDirtyRef.current) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    debounceRef.current = setTimeout(async () => {
+    const search = async () => {
       if (!query || query.length < 1) {
         setResults([]);
         return;
@@ -46,30 +40,38 @@ export function SymbolCombobox({
       } catch {
         // silently ignore search errors
       }
-    }, query.length < 1 ? 0 : 300);
+    };
+    debounceRef.current = setTimeout(() => void search(), query.length < 1 ? 0 : 300);
 
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query]);
 
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setResults([]);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+  const type = useCallback((value: string) => {
+    isDirtyRef.current = true;
+    setQuery(value);
   }, []);
+  const close = useCallback(() => setResults([]), []);
+
+  return { query, setQuery, type, results, close };
+}
+
+export function SymbolCombobox({
+  defaultValue = "",
+  defaultName = "",
+}: SymbolComboboxProps) {
+  const [selectedName, setSelectedName] = useState(defaultName)
+  const { query, setQuery, type, results, close } = useSymbolSearch(defaultValue)
+  const containerRef = useClickOutside<HTMLDivElement>(close)
+
+  // Derive open state from results — avoids synchronous setState in effects
+  const isOpen = results.length > 0
 
   function selectResult(result: SymbolResult) {
     setQuery(result.ticker);
     setSelectedName(result.name ?? "");
-    setResults([]);
+    close();
   }
 
   return (
@@ -79,8 +81,7 @@ export function SymbolCombobox({
         name="symbol"
         value={query}
         onChange={(e) => {
-          isDirtyRef.current = true;
-          setQuery(e.target.value.toUpperCase());
+          type(e.target.value.toUpperCase());
           setSelectedName("");
         }}
         placeholder="e.g. VT"

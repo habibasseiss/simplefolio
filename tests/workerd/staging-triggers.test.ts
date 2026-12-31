@@ -1,5 +1,5 @@
 /**
- * Runs the committed staging trigger configs against synthetic local Workers
+ * Runs the committed staging probe trigger config against synthetic local Workers
  * with `--local`, so no remote binding and no Cloudflare call is possible.
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -10,30 +10,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "../..");
-const SECRET = "staging-trigger-synthetic-secret-2026";
 
-/** Accepts a sync only through the real ingress check and Bearer secret. */
-const FAKE_APP = `
-import { validateInternalCronRequest } from ${JSON.stringify(join(ROOT, "src/lib/cron-ingress"))};
-let runs = 0;
-export default {
-  async fetch(request, env) {
-    const ingress = validateInternalCronRequest(request);
-    if (!ingress.ok) return new Response(ingress.reason, { status: 403 });
-    if (request.headers.get("authorization") !== "Bearer " + env.CRON_SECRET) {
-      return new Response("Unauthorized", { status: 401 });
-    }
-    runs += 1;
-    console.log("[fake-app] accepted run " + runs);
-    return Response.json({
-      prices: { synced: 1, errors: [] },
-      dividends: { inserted: runs === 1 ? 1 : 0, skipped: 0, errors: [] },
-      ptaxSync: { synced: 0, skipped: 0, errors: [] },
-      ptaxBackfill: { updated: 0, skipped: 0 },
-    });
-  },
-};
-`;
 const FAKE_PROBE = `export default { fetch: (request) => Response.json({
   path: new URL(request.url).pathname, method: request.method, token: request.headers.get("x-probe-token") }) };`;
 
@@ -114,40 +91,6 @@ afterAll(async () => {
   }
   await new Promise((done) => setTimeout(done, 1_000));
   await rm(dir, { recursive: true, force: true });
-});
-
-describe("staging sync trigger", () => {
-  const trigger = "workers/sync/wrangler.trigger.jsonc";
-  const app = () =>
-    fakeConfig("app", "simplefolio-staging", FAKE_APP, { CRON_SECRET: SECRET, CRON_INTERNAL_ONLY: "true" });
-
-  it("runs the real scheduled handler twice through the private binding", async () => {
-    const envFile = join(dir, "cron.env");
-    await writeFile(envFile, `CRON_SECRET=${SECRET}\n`, { mode: 0o600 });
-    const { url, log } = await start(trigger, await app(), ["--test-scheduled", "--env-file", envFile]);
-    for (const run of [1, 2]) {
-      const response = await fetch(`${url}/__scheduled`);
-      expect(response.status, log()).toBe(200);
-      expect(await response.text()).toBe("Ran scheduled event");
-      await waitFor(() => log().includes(`[fake-app] accepted run ${run}`), log);
-    }
-    await waitFor(() => log().split('"event":"sync.completed"').length === 3, log);
-    expect(log()).toContain('"dividendsInserted":1');
-    expect(log()).toContain('"dividendsInserted":0');
-    // The fake app prints its plain var; the trigger's own secret stays hidden.
-    expect(log()).toContain('env.CRON_SECRET ("(hidden)")');
-    expect(log().split("\n").filter((line) => line.includes("[sync-worker]")).join()).not.toContain(SECRET);
-  });
-
-  it("fails the run when the secret does not match", async () => {
-    const envFile = join(dir, "wrong.env");
-    await writeFile(envFile, "CRON_SECRET=a-different-synthetic-secret\n", { mode: 0o600 });
-    const { url, log } = await start(trigger, await app(), ["--test-scheduled", "--env-file", envFile]);
-    const response = await fetch(`${url}/__scheduled`);
-    expect(response.status, log()).not.toBe(200);
-    await waitFor(() => log().includes('"httpStatus":401'), log);
-    expect(log()).not.toContain("[fake-app] accepted");
-  });
 });
 
 describe("staging probe trigger", () => {

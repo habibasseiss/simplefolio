@@ -4,6 +4,7 @@ import {
   type TransactionForCashFlow,
 } from "../cashflows";
 import { xirr } from "../xirr";
+import { defined } from "@/domain/required";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -35,13 +36,13 @@ describe("buildXirrCashFlows – sign conventions", () => {
   it("BUY produces a negative cash flow (money leaves wallet)", () => {
     const cfs = buildXirrCashFlows([tx({ type: "BUY" })], usdRate, 0, asOf);
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBeLessThan(0);
+    expect(cfs[0]?.amount).toBeLessThan(0);
   });
 
   it("SELL produces a positive cash flow (money enters wallet)", () => {
     const cfs = buildXirrCashFlows([tx({ type: "SELL" })], usdRate, 0, asOf);
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBeGreaterThan(0);
+    expect(cfs[0]?.amount).toBeGreaterThan(0);
   });
 
   it("DIVIDEND produces a positive cash flow (income received)", () => {
@@ -52,7 +53,7 @@ describe("buildXirrCashFlows – sign conventions", () => {
       asOf,
     );
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBeGreaterThan(0);
+    expect(cfs[0]?.amount).toBeGreaterThan(0);
   });
 });
 
@@ -67,7 +68,7 @@ describe("buildXirrCashFlows – amounts", () => {
       asOf,
     );
     // calcTransactionTotal for BUY: 10 * 150 + 9.99 = 1509.99
-    expect(cfs[0].amount).toBeCloseTo(-1509.99, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(-1509.99, 2);
   });
 
   it("SELL amount = quantity * unitPrice - fee (net proceeds)", () => {
@@ -78,7 +79,7 @@ describe("buildXirrCashFlows – amounts", () => {
       asOf,
     );
     // calcTransactionTotal for SELL: 5 * 200 - 4.95 = 995.05
-    expect(cfs[0].amount).toBeCloseTo(995.05, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(995.05, 2);
   });
 
   it("DIVIDEND amount = quantity * unitPrice * (1 - nraTax)", () => {
@@ -97,7 +98,7 @@ describe("buildXirrCashFlows – amounts", () => {
       asOf,
     );
     // calcTransactionTotal for DIVIDEND: 100 * 0.5 * (1 - 0.15) = 42.5
-    expect(cfs[0].amount).toBeCloseTo(42.5, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(42.5, 2);
   });
 
   it("DIVIDEND without nraTax uses full gross amount", () => {
@@ -108,7 +109,7 @@ describe("buildXirrCashFlows – amounts", () => {
       asOf,
     );
     // 100 * 0.5 * (1 - 0) = 50
-    expect(cfs[0].amount).toBeCloseTo(50, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(50, 2);
   });
 });
 
@@ -123,7 +124,7 @@ describe("buildXirrCashFlows – DRIP handling", () => {
       asOf,
     );
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBeLessThan(0);
+    expect(cfs[0]?.amount).toBeLessThan(0);
   });
 
   it("excludes DRIP DIVIDEND transactions (reinvested, no cash to wallet)", () => {
@@ -147,8 +148,8 @@ describe("buildXirrCashFlows – DRIP handling", () => {
       asOf,
     );
     expect(cfs).toHaveLength(2);
-    expect(cfs[0].amount).toBeLessThan(0);
-    expect(cfs[1].amount).toBeLessThan(0);
+    expect(cfs[0]?.amount).toBeLessThan(0);
+    expect(cfs[1]?.amount).toBeLessThan(0);
   });
 
   it("SELL is never treated as DRIP (always included)", () => {
@@ -160,7 +161,7 @@ describe("buildXirrCashFlows – DRIP handling", () => {
     );
     // SELLs are always included regardless of isDrip
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBeGreaterThan(0);
+    expect(cfs[0]?.amount).toBeGreaterThan(0);
   });
 });
 
@@ -170,8 +171,8 @@ describe("buildXirrCashFlows – terminal value", () => {
   it("appends terminal value as a positive cash flow when > 0", () => {
     const cfs = buildXirrCashFlows([], usdRate, 50000, asOf);
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBe(50000);
-    expect(cfs[0].date).toEqual(asOf);
+    expect(cfs[0]?.amount).toBe(50000);
+    expect(cfs[0]?.date).toEqual(asOf);
   });
 
   it("does NOT append terminal value when it is 0", () => {
@@ -187,7 +188,7 @@ describe("buildXirrCashFlows – terminal value", () => {
   it("terminal value uses the provided asOf date", () => {
     const customDate = new Date("2030-12-31");
     const cfs = buildXirrCashFlows([], usdRate, 1000, customDate);
-    expect(cfs[0].date).toEqual(customDate);
+    expect(cfs[0]?.date).toEqual(customDate);
   });
 });
 
@@ -212,7 +213,7 @@ describe("buildXirrCashFlows – FX conversion", () => {
       asOf,
     );
     // 10 * 100 * 0.2 = 200 USD
-    expect(cfs[0].amount).toBeCloseTo(-200, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(-200, 2);
   });
 
   it("applies different FX rates per transaction based on account currency", () => {
@@ -244,14 +245,14 @@ describe("buildXirrCashFlows – FX conversion", () => {
       0,
       asOf,
     );
-    expect(cfs[0].amount).toBeCloseTo(-1100, 2); // EUR: 1000 * 1.1
-    expect(cfs[1].amount).toBeCloseTo(-1300, 2); // GBP: 1000 * 1.3
+    expect(cfs[0]?.amount).toBeCloseTo(-1100, 2); // EUR: 1000 * 1.1
+    expect(cfs[1]?.amount).toBeCloseTo(-1300, 2); // GBP: 1000 * 1.3
   });
 
   it("terminal value is NOT multiplied by FX (already in base currency)", () => {
     const fxRate = () => 2.0; // should NOT affect terminal value
     const cfs = buildXirrCashFlows([], fxRate, 5000, asOf);
-    expect(cfs[0].amount).toBe(5000); // unchanged
+    expect(cfs[0]?.amount).toBe(5000); // unchanged
   });
 });
 
@@ -270,8 +271,8 @@ describe("buildXirrCashFlows – dates", () => {
       0,
       asOf,
     );
-    expect(cfs[0].date).toEqual(buyDate);
-    expect(cfs[1].date).toEqual(sellDate);
+    expect(cfs[0]?.date).toEqual(buyDate);
+    expect(cfs[1]?.date).toEqual(sellDate);
   });
 
   it("handles string dates (ISO format) by converting to Date objects", () => {
@@ -281,8 +282,8 @@ describe("buildXirrCashFlows – dates", () => {
       0,
       asOf,
     );
-    expect(cfs[0].date).toBeInstanceOf(Date);
-    expect(cfs[0].date.toISOString()).toContain("2024-05-10");
+    expect(cfs[0]?.date).toBeInstanceOf(Date);
+    expect(cfs[0]?.date.toISOString()).toContain("2024-05-10");
   });
 });
 
@@ -367,28 +368,28 @@ describe("buildXirrCashFlows – realistic portfolio scenario", () => {
     expect(cfs).toHaveLength(6);
 
     // BUY USD
-    expect(cfs[0].amount).toBeCloseTo(-5010, 2);
-    expect(cfs[0].date).toEqual(new Date("2023-01-15"));
+    expect(cfs[0]?.amount).toBeCloseTo(-5010, 2);
+    expect(cfs[0]?.date).toEqual(new Date("2023-01-15"));
 
     // DRIP BUY
-    expect(cfs[1].amount).toBeCloseTo(-210, 2);
-    expect(cfs[1].date).toEqual(new Date("2023-04-01"));
+    expect(cfs[1]?.amount).toBeCloseTo(-210, 2);
+    expect(cfs[1]?.date).toEqual(new Date("2023-04-01"));
 
     // DIVIDEND (net of 15% NRA tax)
-    expect(cfs[2].amount).toBeCloseTo(34, 2);
-    expect(cfs[2].date).toEqual(new Date("2023-07-01"));
+    expect(cfs[2]?.amount).toBeCloseTo(34, 2);
+    expect(cfs[2]?.date).toEqual(new Date("2023-07-01"));
 
     // SELL
-    expect(cfs[3].amount).toBeCloseTo(2395, 2);
-    expect(cfs[3].date).toEqual(new Date("2024-01-15"));
+    expect(cfs[3]?.amount).toBeCloseTo(2395, 2);
+    expect(cfs[3]?.date).toEqual(new Date("2024-01-15"));
 
     // BUY EUR (converted at 1.08)
-    expect(cfs[4].amount).toBeCloseTo(-2924.64, 2);
-    expect(cfs[4].date).toEqual(new Date("2024-06-01"));
+    expect(cfs[4]?.amount).toBeCloseTo(-2924.64, 2);
+    expect(cfs[4]?.date).toEqual(new Date("2024-06-01"));
 
     // Terminal value
-    expect(cfs[5].amount).toBe(15000);
-    expect(cfs[5].date).toEqual(asOf);
+    expect(cfs[5]?.amount).toBe(15000);
+    expect(cfs[5]?.date).toEqual(asOf);
   });
 });
 
@@ -402,7 +403,7 @@ describe("buildXirrCashFlows – empty / edge inputs", () => {
   it("returns only terminal value when no transactions but portfolio has value", () => {
     const cfs = buildXirrCashFlows([], usdRate, 10000, asOf);
     expect(cfs).toHaveLength(1);
-    expect(cfs[0].amount).toBe(10000);
+    expect(cfs[0]?.amount).toBe(10000);
   });
 
   it("ignores unknown transaction types", () => {
@@ -502,7 +503,7 @@ describe("buildXirrCashFlows + xirr – multi-currency end-to-end invariant", ()
     expect(mixedResult).not.toBeNull();
     expect(usdResult).not.toBeNull();
     // Both pipelines must converge to the same annualized return
-    expect(Math.abs(mixedResult! - usdResult!)).toBeLessThan(0.0001);
+    expect(Math.abs(defined(mixedResult) - defined(usdResult))).toBeLessThan(0.0001);
   });
 
   it("omitting FX conversion (passing wrong amounts) produces a different, wrong XIRR", () => {
@@ -531,10 +532,10 @@ describe("buildXirrCashFlows + xirr – multi-currency end-to-end invariant", ()
     expect(correctResult).not.toBeNull();
     expect(wrongResult).not.toBeNull();
     // The correct result should be around 10%, the wrong one much higher
-    expect(correctResult!).toBeCloseTo(0.10, 1);
-    expect(wrongResult!).toBeGreaterThan(0.40); // badly inflated
+    expect(defined(correctResult)).toBeCloseTo(0.10, 1);
+    expect(defined(wrongResult)).toBeGreaterThan(0.40); // badly inflated
     // They must NOT be equal
-    expect(Math.abs(correctResult! - wrongResult!)).toBeGreaterThan(0.20);
+    expect(Math.abs(defined(correctResult) - defined(wrongResult))).toBeGreaterThan(0.20);
   });
 
   it("three-currency portfolio (USD, EUR, BRL) produces consistent base-currency XIRR", () => {
@@ -561,7 +562,7 @@ describe("buildXirrCashFlows + xirr – multi-currency end-to-end invariant", ()
 
     expect(result).not.toBeNull();
     // (8640/7200)^(1/2) - 1 ≈ 9.54%
-    expect(result!).toBeCloseTo(0.0954, 2);
+    expect(defined(result)).toBeCloseTo(0.0954, 2);
   });
 
   it("sell proceeds in foreign currency are correctly converted before reaching XIRR", () => {
@@ -582,13 +583,13 @@ describe("buildXirrCashFlows + xirr – multi-currency end-to-end invariant", ()
     expect(cfs).toHaveLength(3);
 
     // Verify the BUY is unchanged (USD, no FX multiplier)
-    expect(cfs[0].amount).toBeCloseTo(-10000, 2);
+    expect(cfs[0]?.amount).toBeCloseTo(-10000, 2);
 
     // Verify the SELL was FX-converted correctly: 50 * 100 * 1.10 = 5500
     // (cfs[1] is the only non-terminal positive flow)
-    expect(cfs[1].amount).toBeCloseTo(5500, 2);
+    expect(cfs[1]?.amount).toBeCloseTo(5500, 2);
 
     // Verify the terminal value is passed through unchanged (already in USD)
-    expect(cfs[2].amount).toBe(5000);
+    expect(cfs[2]?.amount).toBe(5000);
   });
 });

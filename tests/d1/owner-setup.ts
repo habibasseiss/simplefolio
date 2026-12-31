@@ -4,37 +4,27 @@
  * Set SIMPLEFOLIO_OWNER_D1_PERSIST to the `--persist-to` directory of a local
  * restore of the owner's backup (`npm run restore:d1`). Nothing is migrated, seeded or written.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll } from "vitest";
-import { setTestDbResolver } from "@/data/db";
-import { assertMigratedTarget } from "../../scripts/ops/schema";
-import {
-  openD1,
-  resolveTarget,
-  type OpenedD1,
-} from "../../scripts/ops/target";
+import { createLocalD1, type LocalD1Handle } from "./setup";
 
-let d1: OpenedD1 | undefined;
+let d1: LocalD1Handle | undefined;
 
 beforeAll(async () => {
   const persistTo = process.env.SIMPLEFOLIO_OWNER_D1_PERSIST;
-  if (!persistTo) {
+  if (!persistTo || !existsSync(join(persistTo, "v3/d1"))) {
     throw new Error(
       "Set SIMPLEFOLIO_OWNER_D1_PERSIST to the local D1 state of a restored private backup.",
     );
   }
-  d1 = await openD1(
-    await resolveTarget({
-      target: "local",
-      persistTo,
-      confirmInactive: false,
-    }),
-  );
-  await assertMigratedTarget(d1.binding);
-  const { binding } = d1;
-  setTestDbResolver(() => binding);
+  d1 = await createLocalD1({
+    migrate: false,
+    bindGlobal: true,
+    persistPath: join(persistTo, "v3"),
+  });
 });
 
 afterAll(async () => {
-  setTestDbResolver(null);
   await d1?.dispose();
 });

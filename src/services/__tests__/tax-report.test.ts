@@ -3,6 +3,7 @@ import { findRefundableSymbols } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTaxReport } from "../tax-report";
+import { defined } from "@/domain/required";
 
 vi.mock("@/data/symbols");
 vi.mock("@/data/transactions");
@@ -56,7 +57,7 @@ describe("getTaxReport", () => {
       }),
     ]);
     const { assets } = await getTaxReport("user-1", 2025);
-    expect(assets[0].totalCostBrl).toBeCloseTo(5100);
+    expect(assets[0]?.totalCostBrl).toBeCloseTo(5100);
     expect(loadPtaxRates).toHaveBeenCalledWith([]);
   });
 
@@ -66,8 +67,8 @@ describe("getTaxReport", () => {
       transaction({ type: "DIVIDEND", unitPrice: 1 }),
     ]);
     const { assets, dividends } = await getTaxReport("user-1", 2025);
-    expect(assets[0].totalCostBrl).toBeCloseTo(4900);
-    expect(dividends[0].grossBrl).toBeCloseTo(49);
+    expect(assets[0]?.totalCostBrl).toBeCloseTo(4900);
+    expect(dividends[0]?.grossBrl).toBeCloseTo(49);
     expect(loadPtaxRates).toHaveBeenCalledTimes(1);
   });
 
@@ -83,7 +84,7 @@ describe("getTaxReport", () => {
       transaction({ type: "SELL", fxSnapshots: snapshot }),
     ]);
     const { capitalGains } = await getTaxReport("user-1", 2025);
-    expect(capitalGains[0].saleValueBrl).toBeCloseTo(5500);
+    expect(capitalGains[0]?.saleValueBrl).toBeCloseTo(5500);
     expect(loadPtaxRates).toHaveBeenCalledWith(["USD"]);
   });
 
@@ -122,7 +123,7 @@ describe("getTaxReport", () => {
     expect(
       assetResults.map(({ symbol, foreignTaxCreditBrl }) => [
         symbol,
-        foreignTaxCreditBrl! > 0,
+        defined(foreignTaxCreditBrl) > 0,
       ]),
     ).toEqual([
       ["SGOV", false],

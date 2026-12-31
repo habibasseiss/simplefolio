@@ -4,6 +4,7 @@ import {
   createTransactionSchema,
 } from "./transaction.schema";
 import type { Transaction } from "./transaction.types";
+import { defined } from "@/domain/required";
 
 /** The transaction fields that are written to a CSV file. */
 export type ExportableTransaction = Pick<
@@ -122,17 +123,25 @@ export function resolveCsvRowOrder(
   }
   if (rows.length < 2) return "oldest-first";
 
+  const fromDates = directionOfDates(rows);
+  if (fromDates) return fromDates;
+  return hasOrderSensitiveSameDayTrades(rows) ? "ambiguous" : "oldest-first";
+}
+
+/** Null when the dates do not all run the same way. */
+function directionOfDates(
+  rows: readonly CsvOrderableRow[],
+): CsvRowOrder | null {
   let hasIncrease = false;
   let hasDecrease = false;
   for (let i = 1; i < rows.length; i++) {
-    const prev = rows[i - 1].transaction.date.getTime();
-    const curr = rows[i].transaction.date.getTime();
+    const prev = defined(rows[i - 1]).transaction.date.getTime();
+    const curr = defined(rows[i]).transaction.date.getTime();
     if (curr > prev) hasIncrease = true;
     if (curr < prev) hasDecrease = true;
   }
-  if (hasDecrease && !hasIncrease) return "newest-first";
-  if (hasIncrease && !hasDecrease) return "oldest-first";
-  return hasOrderSensitiveSameDayTrades(rows) ? "ambiguous" : "oldest-first";
+  if (hasIncrease === hasDecrease) return null;
+  return hasIncrease ? "oldest-first" : "newest-first";
 }
 
 function hasOrderSensitiveSameDayTrades(
@@ -264,9 +273,10 @@ function parseCsv(csv: string): CsvRecord[] {
   let unterminated = false;
   FIELD_PATTERN.lastIndex = 0;
 
-  while (true) {
-    const match = FIELD_PATTERN.exec(text)!;
-    const [, quoted, closingQuote, plain, separator] = match;
+  for (;;) {
+    const match = defined(FIELD_PATTERN.exec(text), "a CSV field");
+    const [, quoted, closingQuote, unquoted, separator] = match;
+    const plain = defined(unquoted);
     fields.push(
       quoted === undefined
         ? plain.trim()

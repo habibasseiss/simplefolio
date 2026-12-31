@@ -1,5 +1,6 @@
 import type { RateOf } from "@/domain/money";
-import { LEDGER_SEQUENCE, type LedgerEntry } from "./types";
+import type { LedgerEntry } from "./types";
+import { defined } from "@/domain/required";
 
 /** Holdings smaller than this are floating-point residue, not a position. */
 export const ZERO_POSITION_EPSILON = 0.000001;
@@ -52,8 +53,8 @@ const TIE_ORDER = { BUY: 0, DIVIDEND: 1, SELL: 2 } as const;
  * back to `TIE_ORDER` and stable input order.
  */
 function compareLedgerSequence(a: LedgerEntry, b: LedgerEntry): number {
-  const rankA = a[LEDGER_SEQUENCE];
-  const rankB = b[LEDGER_SEQUENCE];
+  const rankA = a.sequence;
+  const rankB = b.sequence;
   if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
   if (rankA !== undefined) return -1;
   if (rankB !== undefined) return 1;
@@ -62,7 +63,7 @@ function compareLedgerSequence(a: LedgerEntry, b: LedgerEntry): number {
 
 /**
  * Oldest first. Trades carry no time of day, so same-day trades keep the order
- * in which they were recorded (by `createdAt`, then ascending `LEDGER_SEQUENCE`
+ * in which they were recorded (by `createdAt`, then ascending `sequence`
  * when present, falling back to `TIE_ORDER` for unranked rows), which affects
  * average cost and taxable gains. The exception is a sale larger than the
  * shares held: that day's purchases must have come first.
@@ -78,7 +79,7 @@ export function sortLedger<T extends LedgerEntry>(entries: readonly T[]): T[] {
   const held = new Map<string, number>();
 
   for (let i = 0; i < pending.length; i++) {
-    let entry = pending[i];
+    let entry = defined(pending[i]);
     const shares = held.get(entry.symbol) ?? 0;
     if (
       entry.type === "SELL" &&
@@ -88,7 +89,7 @@ export function sortLedger<T extends LedgerEntry>(entries: readonly T[]): T[] {
       if (buyIndex !== -1) {
         // The sale moves back one place and is checked again next.
         pending.splice(i, 0, ...pending.splice(buyIndex, 1));
-        entry = pending[i];
+        entry = defined(pending[i]);
       }
     }
     if (entry.type !== "DIVIDEND") {
@@ -101,10 +102,11 @@ export function sortLedger<T extends LedgerEntry>(entries: readonly T[]): T[] {
 
 /** Index of the next purchase of the same symbol on the same day, or -1. */
 function findSameDayBuy(entries: readonly LedgerEntry[], from: number): number {
-  const { symbol, date } = entries[from];
+  const { symbol, date } = defined(entries[from]);
   for (let i = from + 1; i < entries.length; i++) {
-    if (entries[i].date.getTime() !== date.getTime()) return -1;
-    if (entries[i].symbol === symbol && entries[i].type === "BUY") return i;
+    const entry = defined(entries[i]);
+    if (entry.date.getTime() !== date.getTime()) return -1;
+    if (entry.symbol === symbol && entry.type === "BUY") return i;
   }
   return -1;
 }

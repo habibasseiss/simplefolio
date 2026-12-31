@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "simplefolio",
-  "main": ".open-next/worker.js",
+  "main": "worker.ts",
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": false,
@@ -26,21 +26,14 @@
       "migrations_pattern": "migrations/*.sql"
     }
   ],
-  "r2_buckets": [
-    {
-      "binding": "TESOURO_BUCKET",
-      "bucket_name": "simplefolio-tesouro"
-    }
-  ],
-  // Non-secret runtime configuration preserving existing app semantics.
-  // Secrets (`CRON_SECRET`) MUST be provisioned via `wrangler secret put CRON_SECRET`
-  // (never committed here). Access service token credentials stay only on the agent.
-  // Custom domain/routes remain unbound until Access policies are verified on staging;
-  // see `workers/sync/README.md`.
+  // Non-secret runtime configuration. Never commit secrets here. Access service
+  // token credentials stay only on the agent. Custom domain/routes remain unbound
+  // until Access policies are verified on staging; see `docs/cloudflare-access.md`.
+  // The Cron Triggers (`worker.ts`) stay disabled until then. Targets: `0 0 * * *`
+  // for the full sync, and `15 12,14,16,18,20,22 * * MON-FRI` for bond quotes.
   "vars": {
     "CURRENCIES": "USD,BRL",
-    "NRA_TAX": "0.30",
-    "CRON_INTERNAL_ONLY": "true"
+    "NRA_TAX": "0.30"
   },
   // Named environments. Bindings and vars are not inherited, so each repeats them.
   // Only production has a `database_id`; staging is not provisioned.
@@ -62,13 +55,9 @@
           "migrations_pattern": "migrations/*.sql"
         }
       ],
-      "r2_buckets": [
-        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-staging" }
-      ],
       "vars": {
         "CURRENCIES": "USD,BRL",
-        "NRA_TAX": "0.30",
-        "CRON_INTERNAL_ONLY": "true"
+        "NRA_TAX": "0.30"
       }
     },
     "production": {
@@ -88,13 +77,9 @@
           "migrations_pattern": "migrations/*.sql"
         }
       ],
-      "r2_buckets": [
-        { "binding": "TESOURO_BUCKET", "bucket_name": "simplefolio-tesouro-production" }
-      ],
       "vars": {
         "CURRENCIES": "USD,BRL",
-        "NRA_TAX": "0.30",
-        "CRON_INTERNAL_ONLY": "true"
+        "NRA_TAX": "0.30"
       }
     }
   }

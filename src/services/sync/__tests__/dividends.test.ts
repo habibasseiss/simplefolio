@@ -79,6 +79,7 @@ describe("importDividends", () => {
       row({ accountId: "b", quantity: 5 }),
     ]);
     expect(await importDividends("u", "VT")).toEqual({
+      status: "ok",
       inserted: 2,
       skipped: 0,
     });
@@ -137,6 +138,7 @@ describe("importDividends", () => {
   it("counts a verified event-key replay as skipped rather than inserted", async () => {
     vi.mocked(saveDividendEvent).mockResolvedValueOnce(false);
     expect(await importDividends("u", "VT")).toEqual({
+      status: "ok",
       inserted: 0,
       skipped: 1,
     });
@@ -157,6 +159,7 @@ describe("importDividends", () => {
       feed.filter((item) => !from || item.exDate >= from),
     );
     expect(await importDividends("u", "VT")).toEqual({
+      status: "ok",
       inserted: 2,
       skipped: 2,
     });
@@ -298,13 +301,14 @@ describe("importDividends", () => {
     ]);
 
     const result = await importDividends("u", "VT");
-    expect(result).toEqual({ inserted: 0, skipped: 1 });
+    expect(result).toEqual({ status: "ok", inserted: 0, skipped: 1 });
     expect(saveDividendEvent).not.toHaveBeenCalled();
   });
 
   it("treats an empty answer as success", async () => {
     vi.mocked(fetchDividends).mockResolvedValue([]);
     expect(await importDividends("u", "VT")).toEqual({
+      status: "ok",
       inserted: 0,
       skipped: 0,
     });
@@ -319,6 +323,7 @@ describe("importDividends", () => {
     );
     vi.mocked(saveDividendEvent).mockRejectedValueOnce(new Error("db"));
     expect(await importDividends("u", "VT")).toEqual({
+      status: "error",
       inserted: 0,
       skipped: 0,
       error: "Failed to save dividends",

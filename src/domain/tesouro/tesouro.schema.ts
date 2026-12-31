@@ -51,13 +51,6 @@ export const createTesouroTransactionSchema = tesouroTransactionFields.extend({
 export const updateTesouroTransactionSchema =
   tesouroTransactionFields.partial();
 
-export type CreateTesouroTransactionInput = z.infer<
-  typeof createTesouroTransactionSchema
->;
-export type UpdateTesouroTransactionInput = z.infer<
-  typeof updateTesouroTransactionSchema
->;
-
 /**
  * Converts a human-readable Tesouro Direto bond name to the canonical ticker
  * stored in the database. No prefix — just upper-snake_case.

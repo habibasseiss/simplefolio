@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildHoldings, sumHoldings, splitByPosition } from "../holdings";
 import { buildPositions, sortLedger } from "../position";
-import {
-  LEDGER_SEQUENCE,
-  withLedgerSequence,
-  type LedgerEntry,
-} from "../types";
+import type { LedgerEntry } from "../types";
+import { defined } from "@/domain/required";
 
 const trade = (
   type: LedgerEntry["type"],
@@ -23,16 +20,22 @@ const trade = (
   account: { currency },
 });
 
+/** A row as a repository returns it, with its recorded-order rank. */
+const withSequence = <T extends object>(entry: T, sequence: number) => ({
+  ...entry,
+  sequence,
+});
+
 describe("buildPositions", () => {
   it("keeps the average cost of remaining shares after a sale", () => {
-    const { shares, cost } = buildPositions(
+    const { shares, cost } = defined(buildPositions(
       [
         trade("SELL", "2024-03-01", 5, 200),
         trade("BUY", "2024-01-01", 10, 100),
         trade("DIVIDEND", "2024-02-01", 10, 1),
       ],
       () => 1,
-    ).get("VT")!;
+    ).get("VT"));
     expect(shares).toBe(5);
     expect(cost).toBe(500);
   });
@@ -50,7 +53,7 @@ describe("buildPositions", () => {
       [trade("BUY", "2024-01-01", 1, 100), trade("BUY", "2024-01-02", 1, 100, "BRL")],
       (currency) => (currency === "BRL" ? 0.2 : 1),
     );
-    expect(positions.get("VT")!.cost).toBe(120);
+    expect(defined(positions.get("VT")).cost).toBe(120);
   });
 });
 
@@ -84,15 +87,15 @@ describe("same-day trades", () => {
   it("uses ascending ledger sequence on timestamp ties even when input arrives newest first", () => {
     // Exact repro: Sell 5 followed by two Buy 10 rows sharing the same createdAt
     // (10 @ 100 recorded first, 10 @ 200 recorded second), arriving newest-first.
-    const sell5 = withLedgerSequence(
+    const sell5 = withSequence(
       recorded(trade("SELL", "2025-08-01", 5, 150), 1),
       1,
     );
-    const buy100 = withLedgerSequence(
+    const buy100 = withSequence(
       recorded(trade("BUY", "2025-08-01", 10, 100), 2),
       2,
     );
-    const buy200 = withLedgerSequence(
+    const buy200 = withSequence(
       recorded(trade("BUY", "2025-08-01", 10, 200), 2),
       3,
     );
@@ -100,37 +103,32 @@ describe("same-day trades", () => {
     const newestFirst = [buy200, buy100, sell5];
     expect(costOf(newestFirst)).toEqual({ shares: 15, cost: 2500 });
 
-    // Shallow spreads must preserve the symbol-keyed rank while JSON and Object.keys omit it.
-    const spread = newestFirst.map((entry) => ({ ...entry }));
-    expect(spread[0][LEDGER_SEQUENCE]).toBe(3);
-    expect(Object.keys(spread[0])).not.toContain("sequence");
-    expect(JSON.stringify(spread[0])).not.toContain("sequence");
-    expect(costOf(spread)).toEqual({ shares: 15, cost: 2500 });
+    expect(costOf(newestFirst.map((entry) => ({ ...entry })))).toEqual({ shares: 15, cost: 2500 });
   });
 
   it("orders ranked timestamp ties before type fallback, including mixed types and rank 0", () => {
     // All three share identical createdAt: Sell 5 (rank 0), Buy 10@100 (rank 1), Buy 10@200 (rank 2).
     const allTiedNewestFirst = [
-      withLedgerSequence(recorded(trade("BUY", "2025-08-01", 10, 200), 5), 2),
-      withLedgerSequence(recorded(trade("BUY", "2025-08-01", 10, 100), 5), 1),
-      withLedgerSequence(recorded(trade("SELL", "2025-08-01", 5, 150), 5), 0),
+      withSequence(recorded(trade("BUY", "2025-08-01", 10, 200), 5), 2),
+      withSequence(recorded(trade("BUY", "2025-08-01", 10, 100), 5), 1),
+      withSequence(recorded(trade("SELL", "2025-08-01", 5, 150), 5), 0),
     ];
     expect(costOf(allTiedNewestFirst)).toEqual({ shares: 15, cost: 2500 });
 
     // Mixed-type timestamp tie when shares are already held:
     // SELL recorded before BUY at identical createdAt closes the earlier lot first.
     const sellThenBuy = [
-      withLedgerSequence(recorded(buy, 1), 2),
-      withLedgerSequence(recorded(sell, 1), 1),
-      withLedgerSequence(recorded(opening, 0), 0),
+      withSequence(recorded(buy, 1), 2),
+      withSequence(recorded(sell, 1), 1),
+      withSequence(recorded(opening, 0), 0),
     ];
     expect(costOf(sellThenBuy)).toEqual({ shares: 10, cost: 1500 });
 
     // Reverse recorded sequence (BUY before SELL at identical createdAt) blends average cost first.
     const buyThenSell = [
-      withLedgerSequence(recorded(sell, 1), 2),
-      withLedgerSequence(recorded(buy, 1), 1),
-      withLedgerSequence(recorded(opening, 0), 0),
+      withSequence(recorded(sell, 1), 2),
+      withSequence(recorded(buy, 1), 1),
+      withSequence(recorded(opening, 0), 0),
     ];
     expect(costOf(buyThenSell)).toEqual({ shares: 10, cost: 1250 });
   });

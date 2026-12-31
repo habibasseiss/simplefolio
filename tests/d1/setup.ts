@@ -1,6 +1,8 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { getPlatformProxy, type PlatformProxy } from "wrangler";
 import {
   createDatabase,
@@ -8,15 +10,36 @@ import {
   setTestDbResolver,
   type Database,
 } from "@/data/db";
-import {
-  applyMigrations,
-  createIsolatedProject,
-  d1Binding,
-  withSanitizedEnv,
-} from "../../scripts/ops/wrangler";
 
 export const REPO_ROOT = resolve(__dirname, "../..");
 export const MIGRATIONS_DIR = resolve(REPO_ROOT, "migrations");
+
+/**
+ * A temporary Wrangler config for a local D1, so no `.env` or `.dev.vars` next
+ * to the checkout's config is read.
+ */
+async function createIsolatedConfig() {
+  const dir = await mkdtemp(join(tmpdir(), "simplefolio-wrangler-"));
+  const configPath = join(dir, "wrangler.json");
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      name: "simplefolio-test",
+      compatibility_date: "2026-12-17",
+      d1_databases: [
+        {
+          binding: "DB",
+          database_name: "simplefolio",
+          migrations_dir: MIGRATIONS_DIR,
+        },
+      ],
+    }),
+  );
+  return {
+    configPath,
+    dispose: () => rm(dir, { recursive: true, force: true }),
+  };
+}
 
 /**
  * Lists top-level `*.sql` migration files in deterministic Wrangler order,
@@ -136,30 +159,25 @@ export async function createLocalD1(
     persistPath,
   } = options;
 
-  // A temporary config and environment, so no `.env` or `.dev.vars` is read.
-  const project = createIsolatedProject(
-    d1Binding({ databaseName: "simplefolio" }),
-  );
-  const removeProject = () => project.dispose();
+  const config = await createIsolatedConfig();
+  const removeProject = config.dispose;
 
   let proxy: PlatformProxy<CloudflareEnv>;
   try {
-    proxy = await withSanitizedEnv(project.dir, false, () =>
-      getPlatformProxy<CloudflareEnv>({
-        configPath: project.configPath,
-        envFiles: [],
-        persist: persistPath ? { path: persistPath } : false,
-      }),
-    );
+    proxy = await getPlatformProxy<CloudflareEnv>({
+      configPath: config.configPath,
+      envFiles: [],
+      persist: persistPath ? { path: persistPath } : false,
+    });
   } catch (error) {
-    removeProject();
+    await removeProject();
     throw error;
   }
 
   const binding = proxy.env.DB;
   if (!binding) {
     await proxy.dispose();
-    removeProject();
+    await removeProject();
     throw new Error('Wrangler config is missing the "DB" D1 binding.');
   }
 
@@ -179,7 +197,7 @@ export async function createLocalD1(
   } catch (error) {
     if (bindGlobal) setTestDbResolver(null);
     await proxy.dispose();
-    removeProject();
+    await removeProject();
     throw error;
   }
 
@@ -196,15 +214,10 @@ export async function createLocalD1(
       try {
         await proxy.dispose();
       } finally {
-        removeProject();
+        await removeProject();
       }
     },
   };
-}
-
-export interface WranglerMigrationRunResult {
-  stdout: string;
-  stderr: string;
 }
 
 /**
@@ -213,11 +226,21 @@ export interface WranglerMigrationRunResult {
  */
 export async function runWranglerMigrationsLocal(
   persistDir: string,
-): Promise<WranglerMigrationRunResult> {
-  return applyMigrations({
-    persistTo: persistDir,
-    databaseName: "simplefolio",
-  });
+): Promise<{ stdout: string; stderr: string }> {
+  const config = await createIsolatedConfig();
+  try {
+    return await promisify(execFile)(
+      resolve(REPO_ROOT, "node_modules/.bin/wrangler"),
+      [
+        "d1", "migrations", "apply", "DB", "--local",
+        "--persist-to", persistDir,
+        "--config", config.configPath,
+      ],
+      { env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" } },
+    );
+  } finally {
+    await config.dispose();
+  }
 }
 
 /**

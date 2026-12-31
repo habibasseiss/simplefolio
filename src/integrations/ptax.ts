@@ -6,6 +6,7 @@ import {
   PtaxFetchError,
   type PtaxRate,
 } from "@/domain/transaction/ptax";
+import { defined } from "@/domain/required";
 
 export type { PtaxRate };
 
@@ -109,27 +110,31 @@ export async function fetchPtaxRates(
   let stopped = false;
   let status: number | undefined;
 
+  function recordFailure(isoDate: string, error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const failure = `${isoDate} ${reason}`;
+    if (error instanceof HttpError && STOP_STATUSES.has(error.status)) {
+      stopped = true;
+      failures.unshift(failure);
+      status = error.status;
+      return;
+    }
+    // The status belongs to the failure that gets reported: the first.
+    if (failures.length === 0 && error instanceof HttpError) {
+      status = error.status;
+    }
+    failures.push(failure);
+  }
+
   async function worker() {
     while (!stopped && next < queue.length) {
-      const isoDate = queue[next++];
+      const isoDate = defined(queue[next++]);
       try {
         const { date, rate } = await fetchRate(currency, isoDate);
         rates.set(date, rate);
         unresolved.delete(isoDate);
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        const failure = `${isoDate} ${reason}`;
-        if (error instanceof HttpError && STOP_STATUSES.has(error.status)) {
-          stopped = true;
-          failures.unshift(failure);
-          status = error.status;
-        } else {
-          // The status belongs to the failure that gets reported: the first.
-          if (failures.length === 0 && error instanceof HttpError) {
-            status = error.status;
-          }
-          failures.push(failure);
-        }
+        recordFailure(isoDate, error);
       }
     }
   }

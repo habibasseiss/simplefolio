@@ -22,6 +22,14 @@ async function run(toastId?: string | number) {
   }
 
   if (warnings && warnings.length > 0) {
+    // A failed download also syncs nothing, so don't call that up to date.
+    if (synced === 0) {
+      toast.warning("Bond prices were not updated", {
+        id: toastId,
+        description: warnings.join(" · "),
+      });
+      return;
+    }
     const hasStaleWarning = warnings.some((warning) => /\bstale\b/i.test(warning));
     toast.warning(
       hasStaleWarning

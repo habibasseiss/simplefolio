@@ -12,6 +12,7 @@ import {
 import { fetchDividends } from "@/integrations/yahoo";
 import { importAllDividends, importDividends } from "@/services/sync/dividends";
 import { createLocalD1, type LocalD1Handle } from "./setup";
+import { defined } from "../../src/domain/required";
 
 vi.mock("@/integrations/yahoo", () => ({
   fetchDividends: vi.fn(),
@@ -98,8 +99,8 @@ describe("partly recorded manual reinvestments", () => {
 
     await createTransactions([drip("2024-06-08")]);
     expect(await sync()).toMatchObject({ inserted: 1 });
-    expect((await on("2024-09-01", "DIVIDEND"))[0].quantity).toBe(120);
-    expect((await on("2024-09-01", "BUY"))[0].quantity).toBe(12);
+    expect((await on("2024-09-01", "DIVIDEND"))[0]?.quantity).toBe(120);
+    expect((await on("2024-09-01", "BUY"))[0]?.quantity).toBe(12);
     expect(await sync()).toMatchObject({ inserted: 0 });
   });
 
@@ -114,7 +115,7 @@ describe("partly recorded manual reinvestments", () => {
     expect(result).toMatchObject({ inserted: 1 });
     expect(result.error).toBeUndefined();
     expect(result.warning).toContain("no reinvestment buy");
-    expect((await on("2024-09-01", "DIVIDEND"))[0].quantity).toBe(100);
+    expect((await on("2024-09-01", "DIVIDEND"))[0]?.quantity).toBe(100);
   });
 
   it("shows a nearby buy instead of asking for another", async () => {
@@ -130,7 +131,7 @@ describe("partly recorded manual reinvestments", () => {
     expect(held.error).toContain("100.00");
     expect(held.error).toContain("Do not add another");
 
-    await updateTransaction((await on("2024-06-01", "DIVIDEND"))[0].id, {
+    await updateTransaction(defined((await on("2024-06-01", "DIVIDEND"))[0]?.id), {
       notes: "[no-drip]",
     });
     expect(await sync()).toMatchObject({ inserted: 1 });
@@ -164,7 +165,7 @@ describe("same-day corrections of imported payouts", () => {
 
     await createTransactions([dividend("2024-06-01"), drip("2024-06-01")]);
     expect(await sync()).toMatchObject({ inserted: 1 });
-    expect((await on("2024-09-01", "DIVIDEND"))[0].quantity).toBe(120);
+    expect((await on("2024-09-01", "DIVIDEND"))[0]?.quantity).toBe(120);
   });
 });
 
@@ -177,7 +178,7 @@ describe("a DRIP buy left behind after both dates moved", () => {
       if (+row.date !== +day("2024-06-01")) continue;
       await updateTransaction(row.id, { date: day("2024-06-08") });
     }
-    await deleteTransaction((await on("2024-06-08", "DIVIDEND"))[0].id);
+    await deleteTransaction(defined((await on("2024-06-08", "DIVIDEND"))[0]?.id));
   }
 
   it("restores the dividend without a second DRIP", async () => {
@@ -190,7 +191,7 @@ describe("a DRIP buy left behind after both dates moved", () => {
 
   it("asks for review when its note was replaced", async () => {
     await orphan();
-    await updateTransaction((await on("2024-06-08", "BUY"))[0].id, {
+    await updateTransaction(defined((await on("2024-06-08", "BUY"))[0]?.id), {
       notes: "broker",
     });
     const result = await sync();
@@ -204,7 +205,7 @@ describe("a moved DRIP buy beside a newly listed same-day payout", () => {
     await setup();
     feed(pay("2024-06-01"));
     await sync();
-    await updateTransaction((await on("2024-06-01", "BUY"))[0].id, {
+    await updateTransaction(defined((await on("2024-06-01", "BUY"))[0]?.id), {
       date: day("2024-06-08"),
     });
 
@@ -213,8 +214,8 @@ describe("a moved DRIP buy beside a newly listed same-day payout", () => {
     expect((await on("2024-06-01", "BUY")).map((tx) => tx.quantity)).toEqual([
       5,
     ]);
-    expect((await on("2024-09-01", "DIVIDEND"))[0].quantity).toBe(115);
-    expect((await on("2024-09-01", "BUY"))[0].quantity).toBe(11.5);
+    expect((await on("2024-09-01", "DIVIDEND"))[0]?.quantity).toBe(115);
+    expect((await on("2024-09-01", "BUY"))[0]?.quantity).toBe(11.5);
     expect(await sync()).toMatchObject({ inserted: 0 });
   });
 });
@@ -226,9 +227,9 @@ describe("a DRIP dated on the next ex-date", () => {
 
   async function expectCompounded() {
     expect(await sync()).toMatchObject({ inserted: 2 });
-    expect((await on("2024-07-01", "DIVIDEND"))[0].quantity).toBe(110);
-    expect((await on("2024-08-01", "DIVIDEND"))[0].quantity).toBe(121);
-    expect((await on("2024-08-01", "BUY"))[0].quantity).toBe(12.1);
+    expect((await on("2024-07-01", "DIVIDEND"))[0]?.quantity).toBe(110);
+    expect((await on("2024-08-01", "DIVIDEND"))[0]?.quantity).toBe(121);
+    expect((await on("2024-08-01", "BUY"))[0]?.quantity).toBe(12.1);
     expect(await on("2024-07-01", "BUY")).toHaveLength(1);
     expect(await sync()).toMatchObject({ inserted: 0 });
   }
@@ -242,8 +243,8 @@ describe("a DRIP dated on the next ex-date", () => {
       { ...drip("2024-07-01"), quantity: 11 },
     ]);
     expect(await importAllDividends(USER)).toMatchObject({ inserted: 2 });
-    expect((await on("2024-08-01", "DIVIDEND"))[0].quantity).toBe(121);
-    expect((await on("2024-08-01", "BUY"))[0].quantity).toBe(12.1);
+    expect((await on("2024-08-01", "DIVIDEND"))[0]?.quantity).toBe(121);
+    expect((await on("2024-08-01", "BUY"))[0]?.quantity).toBe(12.1);
     expect(await drips()).toHaveLength(3);
     expect(await importAllDividends(USER)).toMatchObject({ inserted: 0 });
   });
@@ -256,10 +257,10 @@ describe("a DRIP dated on the next ex-date", () => {
     ]);
     feed(pay("2024-06-01"), pay("2024-07-01"));
     expect(await sync()).toMatchObject({ inserted: 1 });
-    await updateTransaction((await on("2024-07-01", "BUY"))[0].id, {
+    await updateTransaction(defined((await on("2024-07-01", "BUY"))[0]?.id), {
       notes: "broker",
     });
-    await deleteTransaction((await on("2024-07-01", "DIVIDEND"))[0].id);
+    await deleteTransaction(defined((await on("2024-07-01", "DIVIDEND"))[0]?.id));
     months();
     await expectCompounded();
   });
@@ -275,7 +276,7 @@ describe("a DRIP dated on the next ex-date", () => {
     ]);
     const result = await importAllDividends(USER);
     expect(result.inserted).toBe(0);
-    expect(result.errors[0].error).toContain("1 of 2");
+    expect(result.errors[0]?.error).toContain("1 of 2");
   });
 
   it("reports a moved unnamed DRIP, or an unclear later one", async () => {
@@ -288,12 +289,12 @@ describe("a DRIP dated on the next ex-date", () => {
     ]);
     const orphaned = await importAllDividends(USER);
     expect(orphaned.inserted).toBe(0);
-    expect(orphaned.errors[0].error).toContain("has no dividend");
+    expect(orphaned.errors[0]?.error).toContain("has no dividend");
 
-    await deleteTransaction((await on("2024-06-01", "BUY"))[0].id);
+    await deleteTransaction(defined((await on("2024-06-01", "BUY"))[0]?.id));
     const unclear = await importAllDividends(USER);
     expect(unclear.inserted).toBe(0);
-    expect(unclear.errors[0].error).toContain("2024-07-08 could be");
+    expect(unclear.errors[0]?.error).toContain("2024-07-08 could be");
   });
 });
 
@@ -326,8 +327,8 @@ describe.each(ORDERS)("an unnamed DRIP on a moved date, rows %s", (order) => {
     const before = await unchanged();
     const held = await importAllDividends(USER);
     expect(held.inserted).toBe(0);
-    expect(held.errors[0].error).toContain("Ambiguous");
-    expect(held.errors[0].error).toContain("2024-06-01");
+    expect(held.errors[0]?.error).toContain("Ambiguous");
+    expect(held.errors[0]?.error).toContain("2024-06-01");
     expect(await unchanged()).toEqual(before);
 
     await createTransactions([{ ...dividend("2024-06-08"), unitPrice: 0.5 }]);
@@ -335,7 +336,7 @@ describe.each(ORDERS)("an unnamed DRIP on a moved date, rows %s", (order) => {
       inserted: 1,
       errors: [],
     });
-    expect((await on("2024-07-01", "DIVIDEND"))[0].quantity).toBe(115);
+    expect((await on("2024-07-01", "DIVIDEND"))[0]?.quantity).toBe(115);
     expect((await stored()).filter((tx) => tx.isDrip)).toHaveLength(3);
   });
 });
@@ -364,8 +365,8 @@ describe.each(ORDERS)("a later ex-date half recorded, rows %s", (order) => {
     const before = await unchanged();
     const held = await importAllDividends(USER);
     expect(held.inserted).toBe(0);
-    expect(held.errors[0].error).toContain("1 of 2");
-    expect(held.errors[0].error).toContain("2024-07-08");
+    expect(held.errors[0]?.error).toContain("1 of 2");
+    expect(held.errors[0]?.error).toContain("2024-07-08");
     expect(await unchanged()).toEqual(before);
 
     // The buy was for July's second payout, and June's second was cash.
@@ -373,12 +374,12 @@ describe.each(ORDERS)("a later ex-date half recorded, rows %s", (order) => {
       { ...dividend("2024-07-08"), quantity: 110, unitPrice: 0.5 },
     ]);
     const june = (await on("2024-06-01", "DIVIDEND"))[0];
-    await updateTransaction(june.id, { notes: "[no-drip]" });
+    await updateTransaction(defined(june?.id), { notes: "[no-drip]" });
     expect(await importAllDividends(USER)).toMatchObject({
       inserted: 1,
       errors: [],
     });
-    expect((await on("2024-08-01", "DIVIDEND"))[0].quantity).toBe(126.5);
+    expect((await on("2024-08-01", "DIVIDEND"))[0]?.quantity).toBe(126.5);
     expect((await stored()).filter((tx) => tx.isDrip)).toHaveLength(4);
   });
 });
@@ -418,7 +419,7 @@ describe.each(ORDERS)("a moved date shared by two ex-dates, rows %s", (order) =>
     const before = await unchanged();
     const held = await importAllDividends(USER);
     expect(held.inserted).toBe(0);
-    expect(held.errors[0].error).toContain("Ambiguous");
+    expect(held.errors[0]?.error).toContain("Ambiguous");
     expect(await unchanged()).toEqual(before);
 
     await createTransactions([
@@ -427,6 +428,6 @@ describe.each(ORDERS)("a moved date shared by two ex-dates, rows %s", (order) =>
     const recovered = await importAllDividends(USER);
     expect(recovered.errors).toEqual([]);
     expect(recovered.inserted).toBe(1);
-    expect((await on("2024-07-01", "DIVIDEND"))[0].quantity).toBeCloseTo(126.1);
+    expect((await on("2024-07-01", "DIVIDEND"))[0]?.quantity).toBeCloseTo(126.1);
   });
 });

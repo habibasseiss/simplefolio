@@ -40,32 +40,47 @@ export const DEFAULT_PLAN: Plan = {
   strategy: "fixed",
 }
 
-export function validPlan(plan: Plan): boolean {
+const AGES = ["currentAge", "retirementAge", "endAge", "pensionAge"] as const
+
+function hasValidTypes(plan: Plan): boolean {
   return (
-    !!plan &&
     (Object.keys(DEFAULT_PLAN) as (keyof Plan)[]).every(
       (key) => key === "strategy" || Number.isFinite(plan[key]),
-    ) &&
-    ["fixed", "percentage", "guardrails", "flexible"].includes(plan.strategy) &&
-    [plan.currentAge, plan.retirementAge, plan.endAge, plan.pensionAge].every(
-      (age) => Number.isInteger(age) && age >= 0 && age <= 120,
-    ) &&
+    ) && ["fixed", "percentage", "guardrails", "flexible"].includes(plan.strategy)
+  )
+}
+
+function hasValidAges(plan: Plan): boolean {
+  return (
+    AGES.every((key) => Number.isInteger(plan[key]) && plan[key] >= 0 && plan[key] <= 120) &&
     plan.currentAge <= plan.retirementAge &&
-    plan.retirementAge < plan.endAge &&
-    plan.annualExpenses > 0 &&
-    plan.monthlySavings >= 0 &&
-    plan.pensionAnnual >= 0 &&
+    plan.retirementAge < plan.endAge
+  )
+}
+
+function hasValidAmounts(plan: Plan): boolean {
+  return plan.annualExpenses > 0 && plan.monthlySavings >= 0 && plan.pensionAnnual >= 0
+}
+
+const isShare = (pct: number) => pct >= 0 && pct <= 100
+
+function hasValidRates(plan: Plan): boolean {
+  return (
     plan.withdrawalRatePct > 0 &&
     plan.withdrawalRatePct <= 100 &&
     plan.taxPct >= 0 &&
     plan.taxPct < 100 &&
-    plan.crashPct >= 0 &&
-    plan.crashPct <= 100 &&
-    plan.essentialPct >= 0 &&
-    plan.essentialPct <= 100 &&
+    isShare(plan.crashPct) &&
+    isShare(plan.essentialPct) &&
     plan.volatilityPct >= 0 &&
     plan.expectedReturnPct > -100 &&
     plan.inflationPct > -100 &&
     plan.fxPct > -100
+  )
+}
+
+export function validPlan(plan: Plan): boolean {
+  return (
+    hasValidTypes(plan) && hasValidAges(plan) && hasValidAmounts(plan) && hasValidRates(plan)
   )
 }

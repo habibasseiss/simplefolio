@@ -1,99 +1,46 @@
-/**
- * Client for Tesouro Direto bond quotes backed by private R2 immutable releases.
- * Preserves the legacy `fetchTesouroBonds` contract and response types.
- */
-
-import type { TesouroMissingBond } from "./manifest";
 import {
-  getTesouroStatus,
-  queryTesouroBonds,
-  type TesouroDatasetStatus,
-} from "./storage";
+  type HeldBond,
+  parseTesouroCsv,
+  TesouroFormatError,
+  type TesouroRelease,
+} from "./csv";
 
-export type { TesouroMissingBond };
+const TESOURO_SOURCE_URL =
+  "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv";
+/** Covers the whole download, not only the response headers. */
+const TIMEOUT_MS = 60_000;
+const ATTEMPTS = 3;
+const RETRY_DELAY_MS = 500;
 
-export interface TesouroBond {
-  id: string;
-  /** Human-readable title name, e.g. "Tesouro Selic 2029" */
-  type: string;
-  /** ISO date string, e.g. "2029-03-01" */
-  maturityDate: string;
-  /** ISO date string of the quote, e.g. "2025-12-02" */
-  baseDate: string;
-  /** Purchase yield rate (% a.a.) */
-  taxaCompra: number;
-  /** Purchase unit price (PU) in BRL */
-  puCompra: number;
-  /** Base unit price (PU) in BRL */
-  puBase: number;
-  /** Redemption yield rate (% a.a.), present for venda / unfiltered queries */
-  taxaVenda?: number;
-  /** Redemption unit price (PU) in BRL, present for venda / unfiltered queries */
-  puVenda?: number;
-}
-
-export interface TesouroBondQuoteMeta {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  source: string;
-  fileDate: string;
-  /** Explicit release freshness status ("current" | "partial" | "stale"). */
-  status?: "current" | "partial" | "stale";
-  /** True when the active R2 release lags the expected Brazilian business day. */
-  stale?: boolean;
-  /** Human-readable explanation when `stale` is true. */
-  staleReason?: string;
-  /** True when expected unmatured bonds are missing latest-day quotes. */
-  incomplete?: boolean;
-  /** Count of expected unmatured bonds missing latest-day quotes. */
-  missingCurrentCount?: number;
-  /** Expected unmatured bonds missing latest-day quotes. */
-  missingCurrentBonds?: TesouroMissingBond[];
-  /** Combined human-readable staleness and/or missing-quote warning. */
-  warning?: string;
-  /** Immutable R2 release identifier serving this query. */
-  versionId?: string;
-  /** ISO UTC publication timestamp of the active release. */
-  publishedAt?: string;
-}
-
-export interface TesouroBondQuotesResponse {
-  meta: TesouroBondQuoteMeta;
-  data: TesouroBond[];
-}
-
-export interface FetchTesouroBondsParams {
-  /** "compra" | "venda" — defaults to "compra" when omitted by callers */
-  type?: "compra" | "venda";
-  /** Filter by bond name (case-insensitive partial match) */
-  title?: string;
-  /** Filter by specific date (YYYY-MM-DD) */
-  date?: string;
-  /** Only return records on or after this date (YYYY-MM-DD) */
-  fromDate?: string;
-  page?: number;
-  limit?: number;
-  sort?: string;
-  /** When true, queries full historical quotes instead of only the latest date */
-  history?: boolean;
+/** The CSV's bytes. `TESOURO_SOURCE_URL` overrides the official address. */
+async function fetchTesouroCsvStream(): Promise<ReadableStream<Uint8Array>> {
+  const url = process.env.TESOURO_SOURCE_URL || TESOURO_SOURCE_URL;
+  const response = await fetch(url, {
+    headers: { "User-Agent": "Simplefolio" },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (response.ok && response.body) return response.body;
+  await response.body?.cancel();
+  throw Object.assign(
+    new Error(`Tesouro download failed with HTTP ${response.status}`),
+    { status: response.status },
+  );
 }
 
 /**
- * Fetches a paginated list of bond quotes from the private R2 Tesouro release.
- * Throws when R2 storage, active manifest, or referenced objects are unavailable.
- * Returns an empty list only when a valid release genuinely has no matches.
+ * Downloads and reads the CSV, again if the request or the download fails.
  */
-export async function fetchTesouroBonds(
-  params: FetchTesouroBondsParams = {},
-): Promise<TesouroBondQuotesResponse> {
-  return queryTesouroBonds(params);
-}
-
-/** Returns dataset freshness status from a single manifest read. */
-export async function getTesouroFreshness(
-  now?: Date,
-): Promise<TesouroDatasetStatus> {
-  return getTesouroStatus(now);
+export async function loadTesouroRelease(
+  held?: ReadonlyMap<string, HeldBond>,
+): Promise<TesouroRelease> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await parseTesouroCsv(await fetchTesouroCsvStream(), held);
+    } catch (error) {
+      if (error instanceof TesouroFormatError || attempt === ATTEMPTS) {
+        throw error;
+      }
+      await new Promise((done) => setTimeout(done, RETRY_DELAY_MS * attempt));
+    }
+  }
 }

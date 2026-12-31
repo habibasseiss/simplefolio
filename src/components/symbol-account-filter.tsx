@@ -1,15 +1,11 @@
 "use client"
 
+import { FilterPopover } from "@/components/filter-popover"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+import { useUrlFilters } from "@/hooks/use-url-filters"
 import { ListFilterIcon } from "lucide-react"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useMemo } from "react"
 
 export function SymbolAccountFilter({
@@ -19,9 +15,7 @@ export function SymbolAccountFilter({
   accounts: { id: string; name: string }[]
   selectedAccountIds?: string[]
 }) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const setFilters = useUrlFilters()
 
   const selectedSet = useMemo(
     () => new Set(selectedAccountIds ?? accounts.map((a) => a.id)),
@@ -29,16 +23,12 @@ export function SymbolAccountFilter({
   )
 
   const applyAccounts = useCallback(
-    (newSelectedIds: string[]) => {
-      const params = new URLSearchParams(searchParams.toString())
-      if (newSelectedIds.length === accounts.length) {
-        params.delete("accounts")
-      } else {
-        params.set("accounts", newSelectedIds.join(","))
-      }
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false })
-    },
-    [router, pathname, searchParams, accounts.length],
+    (ids: string[]) =>
+      setFilters(
+        { accounts: ids.length === accounts.length ? null : ids.join(",") },
+        { scroll: false },
+      ),
+    [setFilters, accounts.length],
   )
 
   const toggleAccount = useCallback(
@@ -54,61 +44,47 @@ export function SymbolAccountFilter({
     [selectedSet, applyAccounts],
   )
 
-  const clearFilters = useCallback(() => {
-    applyAccounts(accounts.map((a) => a.id))
-  }, [accounts, applyAccounts])
-
   const hasFilters = !!selectedAccountIds && selectedAccountIds.length < accounts.length
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant={hasFilters ? "secondary" : "outline"}
-          size="icon"
-          className="relative"
-          aria-label="Filter by account"
-        >
-          <ListFilterIcon className="size-4" />
+    <FilterPopover
+      active={hasFilters}
+      label="Filter by account"
+      icon={<ListFilterIcon className="size-4" />}
+      contentClassName="w-64 p-3"
+    >
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-medium leading-none">Accounts</h4>
           {hasFilters && (
-            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-primary"
+              onClick={() => applyAccounts(accounts.map((a) => a.id))}
+            >
+              Reset
+            </Button>
           )}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-3">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-medium leading-none">Accounts</h4>
-            {hasFilters && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-auto p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-primary"
-                onClick={clearFilters}
-              >
-                Reset
-              </Button>
-            )}
-          </div>
-          <div className="grid gap-2">
-            {accounts.map((account) => (
-              <div key={account.id} className="flex items-center space-x-2">
-                <Checkbox
-                  id={`account-${account.id}`}
-                  checked={selectedSet.has(account.id)}
-                  onCheckedChange={() => toggleAccount(account.id)}
-                />
-                <Label
-                  htmlFor={`account-${account.id}`}
-                  className="text-sm font-normal leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                >
-                  {account.name}
-                </Label>
-              </div>
-            ))}
-          </div>
         </div>
-      </PopoverContent>
-    </Popover>
+        <div className="grid gap-2">
+          {accounts.map((account) => (
+            <div key={account.id} className="flex items-center space-x-2">
+              <Checkbox
+                id={`account-${account.id}`}
+                checked={selectedSet.has(account.id)}
+                onCheckedChange={() => toggleAccount(account.id)}
+              />
+              <Label
+                htmlFor={`account-${account.id}`}
+                className="text-sm font-normal leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+              >
+                {account.name}
+              </Label>
+            </div>
+          ))}
+        </div>
+      </div>
+    </FilterPopover>
   )
 }

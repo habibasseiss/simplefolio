@@ -200,6 +200,29 @@ export const symbols = sqliteTable(
   ],
 );
 
+/** The latest Tesouro Direto quote of each bond, replaced by every sync. */
+export const tesouroBonds = sqliteTable(
+  "tesouro_bonds",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    maturityDate: text("maturity_date").notNull(),
+    baseDate: text("base_date").notNull(),
+    taxaCompra: real("taxa_compra").notNull(),
+    puCompra: real("pu_compra").notNull(),
+    puBase: real("pu_base").notNull(),
+    taxaVenda: real("taxa_venda"),
+    puVenda: real("pu_venda"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    index("tesouro_bonds_title_idx").on(table.title),
+    index("tesouro_bonds_base_date_idx").on(table.baseDate),
+  ],
+);
+
 /**
  * Internal idempotency claims for auto-imported dividend payouts (and their
  * optional DRIP purchase). Cascading deletion from `transactions(id)` ensures

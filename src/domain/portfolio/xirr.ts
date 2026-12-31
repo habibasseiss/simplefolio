@@ -1,6 +1,44 @@
+import { defined } from "@/domain/required"
+
 export interface CashFlow {
   amount: number;
   date: Date;
+}
+
+interface DatedAmount {
+  amount: number;
+  /** Years since the first cash flow */
+  t: number;
+}
+
+/** Consolidate cashflows on the exact same date to minimize zero-day NPV anomalies */
+function consolidateByDay(sorted: CashFlow[]): DatedAmount[] {
+  const t0 = defined(sorted[0]).date.getTime();
+  const dailyCFs: DatedAmount[] = [];
+  for (const cf of sorted) {
+    const t = (cf.date.getTime() - t0) / (1000 * 60 * 60 * 24 * 365.25);
+    const last = dailyCFs[dailyCFs.length - 1];
+    if (last && Math.abs(last.t - t) < 1e-5) {
+      last.amount += cf.amount;
+    } else {
+      dailyCFs.push({ amount: cf.amount, t });
+    }
+  }
+  return dailyCFs;
+}
+
+/** Net present value at `rate`, and its derivative */
+function presentValue(cashFlows: DatedAmount[], rate: number) {
+  let npv = 0;
+  let dNpv = 0;
+  // Ensure we don't drop below -1 (total loss)
+  const r = Math.max(rate, -0.999999);
+  for (const cf of cashFlows) {
+    const factor = Math.pow(1 + r, cf.t);
+    npv += cf.amount / factor;
+    dNpv -= (cf.t * cf.amount) / (factor * (1 + r));
+  }
+  return { npv, dNpv };
 }
 
 /**
@@ -11,7 +49,7 @@ export interface CashFlow {
  * @returns The calculated XIRR as a decimal (e.g. 0.08 for 8%), or null if it cannot be calculated or does not converge
  */
 export function xirr(cashFlows: CashFlow[], guess = 0.1): number | null {
-  if (!cashFlows || cashFlows.length < 2) return null;
+  if (cashFlows.length < 2) return null;
 
   const sorted = [...cashFlows].sort((a, b) => a.date.getTime() - b.date.getTime());
   
@@ -20,36 +58,14 @@ export function xirr(cashFlows: CashFlow[], guess = 0.1): number | null {
   
   if (!hasPositive || !hasNegative) return null;
 
-  const t0 = sorted[0].date.getTime();
-
-  // Consolidate cashflows on the exact same date to minimize zero-day NPV anomalies
-  const dailyCFs: { amount: number; t: number }[] = [];
-  for (const cf of sorted) {
-    const t = (cf.date.getTime() - t0) / (1000 * 60 * 60 * 24 * 365.25);
-    const last = dailyCFs[dailyCFs.length - 1];
-    if (last && Math.abs(last.t - t) < 1e-5) {
-      last.amount += cf.amount;
-    } else {
-      dailyCFs.push({ amount: cf.amount, t });
-    }
-  }
+  const dailyCFs = consolidateByDay(sorted);
 
   let rate = guess;
   const maxIterations = 200;
   const tolerance = 1e-7;
 
   for (let i = 0; i < maxIterations; i++) {
-    let npv = 0;
-    let dNpv = 0;
-
-    for (const cf of dailyCFs) {
-      // Ensure we don't drop below -1 (total loss)
-      const r = Math.max(rate, -0.999999);
-      const factor = Math.pow(1 + r, cf.t);
-      
-      npv += cf.amount / factor;
-      dNpv -= (cf.t * cf.amount) / (factor * (1 + r));
-    }
+    const { npv, dNpv } = presentValue(dailyCFs, rate);
 
     // Stop if NPV is sufficiently close to 0
     if (Math.abs(npv) < 1e-4) {

@@ -1,3 +1,5 @@
+import { maybe } from "@/lib/optional";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import * as schema from "@/data/schema";
@@ -12,6 +14,15 @@ export type D1BindingResolver = () => D1Database;
 export const DEFAULT_USER_NAME = "Default User";
 
 let testBindingResolver: D1BindingResolver | null = null;
+const scopedBinding = new AsyncLocalStorage<D1Database>();
+
+/**
+ * Uses `binding` for everything `run` does. For code outside an HTTP request,
+ * such as the Cron Trigger, where OpenNext has no Cloudflare context.
+ */
+export function runWithD1<T>(binding: D1Database, run: () => T): T {
+  return scopedBinding.run(binding, run);
+}
 
 /**
  * Returns a schema-aware Drizzle ORM client bound to the given D1 database.
@@ -44,13 +55,16 @@ export function getD1Binding(): D1Database {
   if (testBindingResolver) {
     return testBindingResolver();
   }
+  const scoped = scopedBinding.getStore();
+  if (scoped) return scoped;
   const { env } = getCloudflareContext();
-  if (!env.DB) {
+  const binding = maybe(env.DB);
+  if (!binding) {
     throw new Error(
       'Cloudflare D1 binding "DB" is not configured in the current context.',
     );
   }
-  return env.DB;
+  return binding;
 }
 
 /**
@@ -84,5 +98,5 @@ export async function seedDefaultUser(
     )
     .bind(userId, DEFAULT_USER_NAME, now.getTime())
     .run();
-  return (result.meta.changes ?? 0) > 0;
+  return (maybe(result.meta.changes) ?? 0) > 0;
 }

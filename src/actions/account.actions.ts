@@ -1,6 +1,6 @@
 "use server";
 
-import type { ActionResult } from "@/actions/types";
+import { type ActionResult, invalidInput } from "@/actions/types";
 import {
   createAccountSchema,
   updateAccountSchema,
@@ -22,7 +22,7 @@ export async function createAccountAction(
     Object.fromEntries(formData),
   );
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const userId = getCurrentUserId();
@@ -41,7 +41,7 @@ export async function updateAccountAction(
     Object.fromEntries(formData),
   );
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const userId = getCurrentUserId();

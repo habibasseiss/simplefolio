@@ -1,5 +1,6 @@
 import { type Plan, validPlan } from "./model"
 import { retirementStep } from "./retirement"
+import { defined } from "../required"
 
 export const TRIALS = 1000
 
@@ -89,7 +90,7 @@ function sampleReturn(plan: Plan) {
 
 function interval(values: Float64Array) {
   values.sort()
-  const percentile = (fraction: number) => values[Math.ceil(values.length * fraction) - 1]
+  const percentile = (fraction: number) => defined(values[Math.ceil(values.length * fraction) - 1])
   return { low: percentile(0.1), median: percentile(0.5), high: percentile(0.9) }
 }
 
@@ -98,9 +99,9 @@ function accumulate(portfolio: number, plan: Plan, target: number, sample: () =>
   const { monthly } = rates(plan)
   const paths = Array.from({ length: endAge - currentAge + 1 }, () => new Float64Array(TRIALS))
   const ages = new Float64Array(TRIALS).fill(Infinity)
-  for (let trial = 0; trial < TRIALS; trial++) {
+  function runTrial(trial: number) {
     let balance = portfolio
-    paths[0][trial] = balance
+    defined(paths[0])[trial] = balance
     if (reached(balance, target)) ages[trial] = currentAge
     for (let year = 1; year < paths.length; year++) {
       const growth = sample() ** (1 / 12)
@@ -110,13 +111,14 @@ function accumulate(portfolio: number, plan: Plan, target: number, sample: () =>
           ages[trial] = currentAge + year - 1 + month / 12
         }
       }
-      paths[year][trial] = balance
+      defined(paths[year])[trial] = balance
     }
   }
+  for (let trial = 0; trial < TRIALS; trial++) runTrial(trial)
 
   // Copy before sorting the chart samples. Each retirement starts from its
   // own simulated balance on the planned date, including underfunded paths.
-  const balances = paths[retirementAge - currentAge].slice()
+  const balances = defined(paths[retirementAge - currentAge]).slice()
   const funded = balances.filter((value) => reached(value, target)).length
   const dates = interval(ages)
   let base = portfolio
@@ -129,7 +131,7 @@ function accumulate(portfolio: number, plan: Plan, target: number, sample: () =>
   return {
     balances,
     accumulation,
-    retirementBalance: accumulation[retirementAge - currentAge].base,
+    retirementBalance: defined(accumulation[retirementAge - currentAge]).base,
     byGoalPct: (funded * 100) / TRIALS,
     age10: Number.isFinite(dates.low) ? dates.low : null,
     age50: Number.isFinite(dates.median) ? dates.median : null,
@@ -188,7 +190,7 @@ function retire(plan: Plan, initial: number, balances: Float64Array, sample: () 
     initial,
     () => annual,
     (year, balance) => {
-      paths[year].base = balance
+      defined(paths[year]).base = balance
     },
   )
   let success = 0
@@ -196,8 +198,8 @@ function retire(plan: Plan, initial: number, balances: Float64Array, sample: () 
   let depleted = 0
   let total = 0
   for (let trial = 0; trial < TRIALS; trial++) {
-    const result = spend(plan, balances[trial], sample, (year, balance, essentials, met) => {
-      const point = paths[year]
+    const result = spend(plan, defined(balances[trial]), sample, (year, balance, essentials, met) => {
+      const point = defined(paths[year])
       point.values[trial] = balance
       if (essentials) point.essentials++
       if (met) point.spending++
@@ -216,7 +218,7 @@ function retire(plan: Plan, initial: number, balances: Float64Array, sample: () 
   }))
   return {
     retirement,
-    medianEnd: retirement[retirement.length - 1].median,
+    medianEnd: defined(retirement.at(-1)).median,
     successPct: (success * 100) / TRIALS,
     depletionPct: (depleted * 100) / TRIALS,
     spendingSuccessPct: (full * 100) / TRIALS,
@@ -231,7 +233,7 @@ function backtest(plan: Plan, initial: number, returns: number[]) {
   const windows = returns.length - (plan.endAge - plan.retirementAge) + 1
   return Array.from({ length: Math.max(0, windows) }, (_, startIndex) => ({
     startIndex,
-    ...spend(plan, initial, (year) => (1 + returns[startIndex + year] / 100) * conversion),
+    ...spend(plan, initial, (year) => (1 + defined(returns[startIndex + year]) / 100) * conversion),
   }))
 }
 
@@ -248,7 +250,7 @@ export function simulate(portfolio: number, plan: Plan, historicalReturns: numbe
   const { balances, ...growth } = accumulate(portfolio, plan, target, sample)
   return {
     target,
-    coast: points[0].target,
+    coast: defined(points[0]).target,
     months: estimateMonths(portfolio, plan),
     requiredSavings: savingsNeeded(portfolio, plan, target),
     realReturnPct: (rates(plan).annual - 1) * 100,

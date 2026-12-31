@@ -2,8 +2,8 @@
 
 import {
   createContext,
-  Dispatch,
-  SetStateAction,
+  type Dispatch,
+  type SetStateAction,
   useContext,
   useLayoutEffect,
   useState,

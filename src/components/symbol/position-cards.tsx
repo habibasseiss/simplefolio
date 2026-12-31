@@ -45,36 +45,16 @@ export function PositionCards({
 }: PositionCardsProps) {
   const pnl = value !== null && averageCost !== null ? value - cost : null
   const money = (amount: number) => formatCurrency(amount, currency)
-  const note = "text-sm text-muted-foreground"
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {quote ? (
-        <StatCard
-          label={isBond ? "Current PU" : "Current Price"}
-          value={money(quote.price)}
-        >
-          {quote.change === undefined ? (
-            <p className={note}>{quote.date}</p>
-          ) : (
-            <QuoteChange
-              change={quote.change}
-              percent={quote.changePercent ?? 0}
-              currency={currency}
-            />
-          )}
-        </StatCard>
-      ) : (
-        // Narrower when the P&L card is also shown, so the row still fits.
-        <Card className={pnl === null ? "col-span-2" : undefined}>
-          <CardHeader>
-            <CardDescription>Market data unavailable</CardDescription>
-            <CardContent className="px-0 text-sm text-muted-foreground">
-              Could not fetch current quote for {symbol}. Try again later.
-            </CardContent>
-          </CardHeader>
-        </Card>
-      )}
+      <QuoteCard
+        symbol={symbol}
+        isBond={isBond}
+        currency={currency}
+        quote={quote}
+        compact={pnl !== null}
+      />
 
       <StatCard
         label="Position"
@@ -88,39 +68,106 @@ export function PositionCards({
         <p className={note}>Cost basis {money(cost)}</p>
       </StatCard>
 
-      {pnl !== null && (
-        <StatCard
-          label="Unrealized P&L"
-          value={`${plusSign(pnl)}${money(pnl)}`}
-          valueClassName={gainLossClass(pnl)}
-        >
-          <span className={`text-sm ${gainLossClass(pnl)}`}>
-            {plusSign(pnl)}
-            {cost > 0 ? formatNumber((pnl / cost) * 100) : "0.00"}%
-          </span>
-        </StatCard>
-      )}
+      {pnl !== null && <PnlCard pnl={pnl} cost={cost} currency={currency} />}
 
       {dividends.count > 0 && (
-        <StatCard
-          label="Dividends Received"
-          value={money(dividends.net)}
-          valueClassName="text-blue-600 dark:text-blue-400"
-          contentClassName="flex flex-col gap-1"
-        >
-          {dividends.tax > 0 ? (
-            <>
-              <p className={note}>Gross {money(dividends.gross)}</p>
-              <p className={note}>Tax withheld {money(dividends.tax)}</p>
-            </>
-          ) : (
-            <p className={note}>
-              {dividends.count} payment{dividends.count !== 1 ? "s" : ""}
-            </p>
-          )}
-        </StatCard>
+        <DividendsCard dividends={dividends} currency={currency} />
       )}
     </div>
+  )
+}
+
+const note = "text-sm text-muted-foreground"
+
+function QuoteCard({
+  symbol,
+  isBond,
+  currency,
+  quote,
+  compact,
+}: Pick<PositionCardsProps, "symbol" | "isBond" | "currency" | "quote"> & {
+  compact: boolean
+}) {
+  if (!quote) {
+    return (
+      // Narrower when the P&L card is also shown, so the row still fits.
+      <Card className={compact ? undefined : "col-span-2"}>
+        <CardHeader>
+          <CardDescription>Market data unavailable</CardDescription>
+          <CardContent className="px-0 text-sm text-muted-foreground">
+            Could not fetch current quote for {symbol}. Try again later.
+          </CardContent>
+        </CardHeader>
+      </Card>
+    )
+  }
+  return (
+    <StatCard
+      label={isBond ? "Current PU" : "Current Price"}
+      value={formatCurrency(quote.price, currency)}
+    >
+      {quote.change === undefined ? (
+        <p className={note}>{quote.date}</p>
+      ) : (
+        <QuoteChange
+          change={quote.change}
+          percent={quote.changePercent ?? 0}
+          currency={currency}
+        />
+      )}
+    </StatCard>
+  )
+}
+
+function PnlCard({
+  pnl,
+  cost,
+  currency,
+}: {
+  pnl: number
+  cost: number
+  currency: string
+}) {
+  return (
+    <StatCard
+      label="Unrealized P&L"
+      value={`${plusSign(pnl)}${formatCurrency(pnl, currency)}`}
+      valueClassName={gainLossClass(pnl)}
+    >
+      <span className={`text-sm ${gainLossClass(pnl)}`}>
+        {plusSign(pnl)}
+        {cost > 0 ? formatNumber((pnl / cost) * 100) : "0.00"}%
+      </span>
+    </StatCard>
+  )
+}
+
+function DividendsCard({
+  dividends,
+  currency,
+}: {
+  dividends: DividendTotals
+  currency: string
+}) {
+  const money = (amount: number) => formatCurrency(amount, currency)
+  return (
+    <StatCard
+      label="Dividends Received"
+      value={money(dividends.net)}
+      valueClassName="text-blue-600 dark:text-blue-400"
+      contentClassName="flex flex-col gap-1"
+    >
+      {dividends.tax > 0 ? (
+        <>
+          <p className={note}>Gross {money(dividends.gross)}</p>
+          <p className={note}>Tax withheld {money(dividends.tax)}</p>
+        </>
+      ) : (
+        <p className={note}>
+          {dividends.count} payment{dividends.count !== 1 ? "s" : ""}
+        </p>
+      )}
+    </StatCard>
   )
 }
 

@@ -81,14 +81,14 @@ describe("batchImport", () => {
     );
     expect(createTransactions).not.toHaveBeenCalled();
     expect(createTransactionsWithAccounts).toHaveBeenCalledTimes(1);
-    const call = vi.mocked(createTransactionsWithAccounts).mock.calls[0][0];
-    expect(call.userId).toBe("user-1");
-    expect(call.newAccounts).toEqual([
+    const call = vi.mocked(createTransactionsWithAccounts).mock.calls[0]?.[0];
+    expect(call?.userId).toBe("user-1");
+    expect(call?.newAccounts).toEqual([
       { id: expect.any(String), name: "Degiro", currency: "EUR" },
     ]);
-    expect(call.transactions).toEqual([
-      expect.objectContaining({ accountId: call.newAccounts[0].id }),
-      expect.objectContaining({ accountId: call.newAccounts[0].id }),
+    expect(call?.transactions).toEqual([
+      expect.objectContaining({ accountId: call?.newAccounts[0]?.id }),
+      expect.objectContaining({ accountId: call?.newAccounts[0]?.id }),
     ]);
     expect(results).toMatchObject([
       { created: true, account: "Degiro" },
@@ -108,7 +108,7 @@ describe("batchImport", () => {
     expect(
       vi
         .mocked(createTransactions)
-        .mock.calls[0][0].map((tx) => `${tx.type}@${tx.unitPrice}`),
+        .mock.calls[0]?.[0].map((tx) => `${tx.type}@${tx.unitPrice}`),
     ).toEqual(["BUY@100", "BUY@150", "SELL@160"]);
 
     vi.mocked(createTransactions).mockClear();
@@ -139,7 +139,7 @@ describe("batchImport", () => {
     expect(
       vi
         .mocked(createTransactions)
-        .mock.calls[0][0].map((tx) => `${tx.type}@${tx.unitPrice}`),
+        .mock.calls[0]?.[0].map((tx) => `${tx.type}@${tx.unitPrice}`),
     ).toEqual(["BUY@150", "SELL@160"]);
   });
 

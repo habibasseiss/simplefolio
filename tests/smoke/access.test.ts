@@ -4,27 +4,24 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { proxy } from "@/proxy";
-import type { SyncReport } from "@/services/sync";
 import {
   redactSmokeText,
   runAccessSmoke,
   validateSmokeBaseUrl,
 } from "./access";
+import { defined } from "../../src/domain/required";
 
 const execFileAsync = promisify(execFile);
 
 const SYNTHETIC_AGENT_ID = "synthetic-agent-client-id-0001.access";
 const SYNTHETIC_AGENT_SECRET = "synthetic-agent-secret-token-9999";
 const SYNTHETIC_OWNER_JWT = "synthetic-owner-jwt-payload-7777";
-const SYNTHETIC_CRON_SECRET = "synthetic-cron-secret-value-8888";
 
 interface SyntheticServerState {
   leakAnonymousDashboard: boolean;
   allowAgentDashboard: boolean;
-  allowPublicCron: boolean;
   omitNoStoreHeader: boolean;
   redirectAllWithTrap: boolean;
   trapTargetUrl: string;
@@ -36,7 +33,6 @@ interface SyntheticServerState {
 const state: SyntheticServerState = {
   leakAnonymousDashboard: false,
   allowAgentDashboard: false,
-  allowPublicCron: false,
   omitNoStoreHeader: false,
   redirectAllWithTrap: false,
   trapTargetUrl: "",
@@ -90,7 +86,6 @@ function sendAccessRedirect(res: ServerResponse, target: string) {
 function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const pathname = url.pathname;
-  const method = (req.method ?? "GET").toUpperCase();
 
   if (state.redirectAllWithTrap) {
     res.writeHead(302, { Location: state.trapTargetUrl });
@@ -105,32 +100,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
     req.headers["cf-access-client-secret"] === SYNTHETIC_AGENT_SECRET;
 
   // Simulate Cloudflare Edge + Access policies:
-  // 1. WAF rule blocks `/api/cron/*` on public ingress unless deliberately disabled for negative test.
-  if (pathname.startsWith("/api/cron/")) {
-    if (state.allowPublicCron) {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ leaked: true }));
-      return;
-    }
-    // Exercise the real `src/proxy.ts` with a simulated Cloudflare edge `cf-ray` header.
-    const nextReq = new NextRequest(`https://staging.example.com${pathname}`, {
-      method,
-      headers: {
-        ...Object.fromEntries(
-          Object.entries(req.headers)
-            .filter(([, v]) => typeof v === "string")
-            .map(([k, v]) => [k, v as string]),
-        ),
-        "cf-ray": "synthetic-edge-ray",
-      },
-    });
-    const proxyRes = proxy(nextReq);
-    res.writeHead(proxyRes.status, Object.fromEntries(proxyRes.headers.entries()));
-    res.end(JSON.stringify({ error: "Forbidden" }));
-    return;
-  }
-
-  // 2. `/api/agent/*` Access policy: Service Auth (agent) + Allow (owner).
+  // 1. `/api/agent/*` Access policy: Service Auth (agent) + Allow (owner).
   if (pathname.startsWith("/api/agent/")) {
     state.lastAgentQuery = url.search;
     state.lastAgentHeaders = { ...req.headers };
@@ -142,7 +112,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
       return;
     }
   } else {
-    // 3. Root app `/*` Access policy: Allow (owner only; agent is denied).
+    // 2. Root app `/*` Access policy: Allow (owner only; agent is denied).
     const allowedOnRoot =
       isOwner ||
       (state.leakAnonymousDashboard && !isAgent && pathname === "/dashboard") ||
@@ -165,26 +135,9 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
     }
   }
 
-  // 4. Exercise real `src/proxy.ts` for cron ingress denial & personalized security headers.
-  const proxyRes = proxy(
-    new NextRequest(`https://staging.example.com${pathname}${url.search}`, {
-      method,
-      headers: Object.fromEntries(
-        Object.entries(req.headers)
-          .filter(([, v]) => typeof v === "string")
-          .map(([k, v]) => [k, v as string]),
-      ),
-    }),
-  );
-
-  if (proxyRes.status !== 200) {
-    res.writeHead(proxyRes.status, Object.fromEntries(proxyRes.headers.entries()));
-    res.end(JSON.stringify({ error: "Forbidden" }));
-    return;
-  }
-
+  // 3. Exercise the real `src/proxy.ts` for personalized security headers.
   const headers: Record<string, string> = {};
-  proxyRes.headers.forEach((value, key) => {
+  proxy().headers.forEach((value, key) => {
     if (key.startsWith("x-middleware-")) return;
     headers[key] = value;
   });
@@ -226,29 +179,6 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
   res.writeHead(404, headers);
   res.end("Not found");
 }
-
-function makeSyntheticInternalFetcher(report: SyncReport): Fetcher {
-  return {
-    fetch: vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const req = input instanceof Request ? input : new Request(input, init);
-      if (
-        req.url === "https://cron.simplefolio.internal/api/cron/sync" &&
-        req.method === "POST" &&
-        req.headers.get("authorization") === `Bearer ${SYNTHETIC_CRON_SECRET}`
-      ) {
-        return Promise.resolve(Response.json(report));
-      }
-      return Promise.resolve(Response.json({ error: "Unauthorized" }, { status: 401 }));
-    }),
-  } as unknown as Fetcher;
-}
-
-const cleanSyncReport: SyncReport = {
-  prices: { synced: 2, errors: [] },
-  dividends: { inserted: 0, skipped: 1, errors: [] },
-  ptaxSync: { synced: 1, skipped: 0, errors: [] },
-  ptaxBackfill: { updated: 0, skipped: 0 },
-};
 
 describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", () => {
   let appServer: ReturnType<typeof createServer>;
@@ -295,7 +225,6 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     vi.spyOn(console, "error").mockImplementation(() => {});
     state.leakAnonymousDashboard = false;
     state.allowAgentDashboard = false;
-    state.allowPublicCron = false;
     state.omitNoStoreHeader = false;
     state.redirectAllWithTrap = false;
     state.trapReceivedHeaders = [];
@@ -303,37 +232,32 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     state.lastAgentHeaders = {};
   });
 
-  it("passes every check across anonymous, public-cron, agent, owner, alternate-domain, and internal-cron identities", async () => {
+  it("passes every check across anonymous, agent, owner, and alternate-domain identities", async () => {
     const report = await runAccessSmoke({
       baseUrl: appBaseUrl,
       allowInsecureLocal: true,
       agentClientId: SYNTHETIC_AGENT_ID,
       agentClientSecret: SYNTHETIC_AGENT_SECRET,
       ownerCookie: `CF_Authorization=${SYNTHETIC_OWNER_JWT}`,
-      cronSecret: SYNTHETIC_CRON_SECRET,
       alternateUrls: [disabledAltUrl],
-      internalAppFetcher: makeSyntheticInternalFetcher(cleanSyncReport),
       requireAllIdentities: true,
-      requireInternalCheck: true,
     });
 
     expect(report.ok).toBe(true);
     expect(report.counts.fail).toBe(0);
     expect(report.counts.skip).toBe(0);
-    expect(report.counts.pass).toBeGreaterThanOrEqual(19);
+    expect(report.counts.pass).toBeGreaterThanOrEqual(14);
 
     // Ensure no synthetic credential ever appears in the serialized report.
     const serialized = JSON.stringify(report);
     expect(serialized).not.toContain(SYNTHETIC_AGENT_ID);
     expect(serialized).not.toContain(SYNTHETIC_AGENT_SECRET);
     expect(serialized).not.toContain(SYNTHETIC_OWNER_JWT);
-    expect(serialized).not.toContain(SYNTHETIC_CRON_SECRET);
   });
 
-  it("fails when anonymous receives portfolio HTML, agent reaches UI, public cron succeeds, or no-store is missing", async () => {
+  it("fails when anonymous receives portfolio HTML, agent reaches UI, no-store is missing", async () => {
     state.leakAnonymousDashboard = true;
     state.allowAgentDashboard = true;
-    state.allowPublicCron = true;
     state.omitNoStoreHeader = true;
 
     const report = await runAccessSmoke({
@@ -342,13 +266,7 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
       agentClientId: SYNTHETIC_AGENT_ID,
       agentClientSecret: SYNTHETIC_AGENT_SECRET,
       ownerCookie: `CF_Authorization=${SYNTHETIC_OWNER_JWT}`,
-      cronSecret: SYNTHETIC_CRON_SECRET,
-      internalAppFetcher: makeSyntheticInternalFetcher({
-        ...cleanSyncReport,
-        prices: { synced: 0, errors: ["AAPL"] },
-      }),
       requireAllIdentities: true,
-      requireInternalCheck: true,
     });
 
     expect(report.ok).toBe(false);
@@ -358,15 +276,13 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     expect(failedNames).toEqual(
       expect.arrayContaining([
         expect.stringContaining("anonymous GET /dashboard"),
-        expect.stringContaining("public POST /api/cron/sync denied even with valid Bearer"),
         expect.stringContaining("agent GET /dashboard denied"),
         expect.stringContaining("agent GET /api/agent/portfolio"),
-        expect.stringContaining("internal service-binding POST /api/cron/sync"),
       ]),
     );
   });
 
-  it("never follows redirects and never forwards Access/Bearer/Cookie credentials to redirect targets", async () => {
+  it("never follows redirects and never forwards Access/Cookie credentials to redirect targets", async () => {
     state.redirectAllWithTrap = true;
     await runAccessSmoke({
       baseUrl: appBaseUrl,
@@ -374,7 +290,6 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
       agentClientId: SYNTHETIC_AGENT_ID,
       agentClientSecret: SYNTHETIC_AGENT_SECRET,
       ownerCookie: `CF_Authorization=${SYNTHETIC_OWNER_JWT}`,
-      cronSecret: SYNTHETIC_CRON_SECRET,
     });
 
     expect(state.trapReceivedHeaders).toHaveLength(0);
@@ -393,11 +308,11 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
     ).toThrow(/embed credentials/i);
 
     const redacted = redactSmokeText(
-      `Failed with ${SYNTHETIC_AGENT_SECRET} and Bearer ${SYNTHETIC_CRON_SECRET}`,
-      [SYNTHETIC_AGENT_SECRET, SYNTHETIC_CRON_SECRET],
+      `Failed with ${SYNTHETIC_AGENT_SECRET} and ${SYNTHETIC_OWNER_JWT}`,
+      [SYNTHETIC_AGENT_SECRET, SYNTHETIC_OWNER_JWT],
     );
     expect(redacted).not.toContain(SYNTHETIC_AGENT_SECRET);
-    expect(redacted).not.toContain(SYNTHETIC_CRON_SECRET);
+    expect(redacted).not.toContain(SYNTHETIC_OWNER_JWT);
   });
 
   it("fails anonymous and agent-denial checks against a fake app returning 404, 405, 503, or plain non-Access 403", async () => {
@@ -430,12 +345,11 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
         allowInsecureLocal: true,
         agentClientId: SYNTHETIC_AGENT_ID,
         agentClientSecret: SYNTHETIC_AGENT_SECRET,
-        cronSecret: SYNTHETIC_CRON_SECRET,
-      });
+        });
 
       expect(report404.ok).toBe(false);
       const anonChecks = report404.checks.filter((c) => c.identity === "anonymous");
-      expect(anonChecks.length).toBeGreaterThanOrEqual(6);
+      expect(anonChecks.length).toBeGreaterThanOrEqual(5);
       for (const check of anonChecks) {
         expect(check.status).toBe("fail");
       }
@@ -630,7 +544,6 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
     agentClientId: SYNTHETIC_AGENT_ID,
     agentClientSecret: SYNTHETIC_AGENT_SECRET,
     ownerCookie: SYNTHETIC_OWNER_JWT,
-    cronSecret: SYNTHETIC_CRON_SECRET,
   };
   const accessRedirect = () =>
     new Response(null, {
@@ -747,8 +660,8 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
       ([input]) => new URL(String(input)).origin === ALT,
     );
     expect(alternateCalls).toHaveLength(1);
-    expect(alternateCalls[0][1]?.headers).toBeUndefined();
-    expect(alternateCalls[0][1]?.redirect).toBe("manual");
+    expect(defined(alternateCalls[0]?.[1]).headers).toBeUndefined();
+    expect(alternateCalls[0]?.[1]?.redirect).toBe("manual");
   });
 
   it("fails an alternate URL that times out, and passes a refused one", async () => {
@@ -784,7 +697,6 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
   const denialChecks = (report: Awaited<ReturnType<typeof runAccessSmoke>>) =>
     report.checks.filter(
       (c) =>
-        !c.name.includes("/api/cron/") &&
         (c.identity === "anonymous" || (c.identity === "agent" && c.name.includes("denied"))),
     );
 
@@ -792,7 +704,7 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
     ["a WAF challenge", { ...edge, "cf-mitigated": "challenge" }, "Cloudflare Access"],
     ["an app 403 with cf-ray", { "cf-ray": "synthetic-ray" }, '{"error":"Forbidden"}'],
     ["an app 403 via server: cloudflare", { server: "cloudflare" }, '{"error":"Forbidden"}'],
-  ])("does not count %s as an Access denial, but cron accepts it", async (_label, headers, body) => {
+  ])("does not count %s as an Access denial", async (_label, headers, body) => {
     const report = await runAccessSmoke({
       baseUrl: BASE,
       ...credentials,
@@ -801,9 +713,6 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
 
     expect(denialChecks(report).length).toBeGreaterThanOrEqual(8);
     expect(denialChecks(report).filter((c) => c.status !== "fail")).toEqual([]);
-    const cron = report.checks.filter((c) => c.name.includes("/api/cron/sync denied") || c.name.includes("/api/cron/sync blocked"));
-    expect(cron.length).toBeGreaterThanOrEqual(4);
-    expect(cron.filter((c) => c.status !== "pass")).toEqual([]);
   });
 
   it.each<[string, Record<string, string>, string]>([

@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { findUsdRates } from "@/data/fx-rates";
 import { toMajorUnit } from "@/domain/money";
 import { fetchUsdRate } from "@/integrations/yahoo";
 
@@ -12,6 +13,24 @@ function getUsdRate(currency: string): Promise<number> {
     ["usd-rate", currency],
     { revalidate: ONE_DAY_SECONDS, tags: ["global-data-cache"] },
   )();
+}
+
+/**
+ * The rates that today's sync stored, so most page views need no request. Only
+ * reads; an empty result just means asking the provider.
+ */
+async function findStoredUsdRates(
+  currencies: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  try {
+    return await findUsdRates(
+      currencies.filter((currency) => currency !== "USD"),
+      new Date(),
+    );
+  } catch (error) {
+    console.error("[fx] stored rate lookup failed:", error);
+    return new Map();
+  }
 }
 
 /** Converts amounts into one target currency using today's rates. */
@@ -57,10 +76,12 @@ export async function loadConverter(
     return new CurrencyConverter(target, usdRates);
   }
 
+  const wanted = [...new Set([...majors, target, "USD"])];
+  const stored = await findStoredUsdRates(wanted);
   await Promise.all(
-    [...new Set([...majors, target, "USD"])].map(async (currency) => {
+    wanted.map(async (currency) => {
       try {
-        usdRates.set(currency, await getUsdRate(currency));
+        usdRates.set(currency, stored.get(currency) ?? (await getUsdRate(currency)));
       } catch (error) {
         console.error(`[fx] rate lookup failed for ${currency}:`, error);
       }

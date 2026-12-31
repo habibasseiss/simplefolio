@@ -1,3 +1,5 @@
+import { maybe } from "./optional";
+
 /**
  * Parses the comma-separated `CURRENCIES` configuration, preserving existing
  * semantics (first value is the default; falls back to `["USD"]`).
@@ -23,8 +25,9 @@ export const DISPLAY_CURRENCIES = parseDisplayCurrencies(
  * Cloudflare Workers runtime `vars` populated on first request are respected.
  */
 export function getDisplayCurrencies(): string[] {
-  return process.env.CURRENCIES !== undefined
-    ? parseDisplayCurrencies(process.env.CURRENCIES)
+  const raw = maybe(process.env.CURRENCIES);
+  return raw !== undefined
+    ? parseDisplayCurrencies(raw)
     : DISPLAY_CURRENCIES;
 }
 

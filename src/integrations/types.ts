@@ -34,6 +34,4 @@ export interface PriceProvider {
   readonly label: string;
   /** Weekly prices from `from` until today, oldest first. */
   fetchPrices(ticker: string, from: Date): Promise<PricePoint[]>;
-  /** Optional non-fatal freshness warning (e.g. stale Tesouro release). */
-  getFreshnessWarning?(): Promise<string | null>;
 }

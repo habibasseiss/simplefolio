@@ -50,7 +50,7 @@ Pages and actions call use cases in `services/`, which combine pure calculations
 ### Price providers
 
 1. **Yahoo Finance (`YAHOO`)**: equities and ETFs, using standard tickers such as `VT`. Also supplies dividends, quotes and exchange rates.
-2. **Tesouro Direto (`TESOURO`)**: Brazilian government bonds. Names such as `Tesouro Selic 2029` are stored as `TESOURO_SELIC_2029`.
+2. **Tesouro Direto (`TESOURO`)**: Brazilian government bonds. Names such as `Tesouro Selic 2029` are stored as `TESOURO_SELIC_2029`. A sync downloads Tesouro Transparente's price CSV into D1; bond lookup is empty until the first one.
 
 ### Adding a provider
 
@@ -63,7 +63,7 @@ Pages and actions call use cases in `services/`, which combine pure calculations
 
 - [Next.js 16](https://nextjs.org) (App Router, React Server Components)
 - [Cloudflare Workers](https://developers.cloudflare.com/workers/) through [OpenNext](https://opennext.js.org/cloudflare)
-- [Cloudflare D1](https://developers.cloudflare.com/d1/) with [Drizzle ORM](https://orm.drizzle.team), and R2 for Tesouro data
+- [Cloudflare D1](https://developers.cloudflare.com/d1/) with [Drizzle ORM](https://orm.drizzle.team)
 - [Tailwind CSS v4](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com)
 - [Recharts](https://recharts.org) for charts
 
@@ -157,8 +157,8 @@ npx drizzle-kit generate --name describe_your_change
 
 ```
 migrations/            # D1 migrations (committed to git)
-scripts/               # Deploy, backup, restore and rollback
-workers/               # Scheduled sync and Tesouro ingestion Workers
+scripts/               # Build guard, deploy, backup and restore
+worker.ts              # The deployed Worker: HTTP and the Cron Triggers
 src/
   app/                 # Next.js App Router pages
     (app)/
@@ -180,5 +180,5 @@ src/
 
 ## Environment variables
 
-`.env.example` describes each variable. The database and the Tesouro bucket are
-Cloudflare bindings in `wrangler.jsonc`, not environment variables.
+`.env.example` describes each variable. The database is a
+Cloudflare binding in `wrangler.jsonc`, not an environment variable.

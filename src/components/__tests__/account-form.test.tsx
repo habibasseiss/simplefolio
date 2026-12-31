@@ -23,7 +23,7 @@ describe('AccountForm', () => {
     await user.click(screen.getByRole('button', { name: /Create/i }));
     
     expect(mockAction).toHaveBeenCalled();
-    const formData = mockAction.mock.calls[0][1] as FormData;
+    const formData = mockAction.mock.calls[0]?.[1] as FormData;
     expect(formData.get('name')).toBe('My New Savings');
     expect(formData.get('currency')).toBe('CAD');
   });

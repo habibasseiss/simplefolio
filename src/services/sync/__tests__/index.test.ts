@@ -1,25 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { analyzeSyncReport, syncAll, type SyncReport } from "..";
+import { syncAll, type SyncReport } from "..";
 import { importAllDividends } from "../dividends";
+import { syncUsdRates } from "../fx-rates";
 import { syncPrices } from "../prices";
 import { backfillFxSnapshots, syncPtaxRates } from "../ptax";
+import {
+  formatSyncError,
+  logSyncError,
+  summarizeSyncReport,
+} from "../report";
 
 vi.mock("../dividends");
+vi.mock("../fx-rates");
 vi.mock("../prices");
 vi.mock("../ptax");
 
 const done = { inserted: 1, skipped: 0, errors: [] };
+const ok = <T>(data: T) => ({ status: "ok" as const, data });
+
+/** The shape of a Drizzle error: the SQL and its values are in the message. */
+const drizzleError = Object.assign(
+  new Error("Failed query: INSERT INTO transactions VALUES (?)\nparams: AAPL,987.65"),
+  { query: "INSERT INTO transactions VALUES (?)", params: ["AAPL", 987.65] },
+);
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.mocked(syncPrices).mockResolvedValue({ synced: 1, errors: [] });
+  vi.mocked(syncUsdRates).mockResolvedValue([]);
   vi.mocked(importAllDividends).mockResolvedValue(done);
-  vi.mocked(syncPtaxRates).mockResolvedValue({
-    synced: 1,
-    skipped: 0,
-    errors: [],
-  });
+  vi.mocked(syncPtaxRates).mockResolvedValue({ synced: 1, skipped: 0, errors: [] });
   vi.mocked(backfillFxSnapshots).mockResolvedValue({ updated: 1, skipped: 0 });
 });
 
@@ -35,10 +46,10 @@ it("finishes each step before starting the next", async () => {
     return done;
   });
   expect(await syncAll("u")).toEqual({
-    prices: { synced: 1, errors: [] },
-    dividends: done,
-    ptaxSync: { synced: 1, skipped: 0, errors: [] },
-    ptaxBackfill: { updated: 1, skipped: 0 },
+    prices: ok({ synced: 1, errors: [] }),
+    dividends: ok(done),
+    ptaxSync: ok({ synced: 1, skipped: 0, errors: [] }),
+    ptaxBackfill: ok({ updated: 1, skipped: 0 }),
   });
 });
 
@@ -46,184 +57,145 @@ it("captures a failing step and still runs the later ones", async () => {
   vi.mocked(syncPrices).mockRejectedValue(new Error("boom"));
   vi.mocked(syncPtaxRates).mockRejectedValue(new Error("bang"));
   expect(await syncAll("u")).toEqual({
-    prices: { error: "Error: boom" },
-    dividends: done,
-    ptaxSync: { error: "Error: bang" },
-    ptaxBackfill: { updated: 1, skipped: 0 },
+    prices: { status: "error", message: "boom" },
+    dividends: ok(done),
+    ptaxSync: { status: "error", message: "bang" },
+    ptaxBackfill: ok({ updated: 1, skipped: 0 }),
   });
 });
 
-describe("analyzeSyncReport", () => {
-  const okReport: SyncReport = {
-    prices: { synced: 4, errors: [] },
-    dividends: { inserted: 2, skipped: 1, errors: [] },
-    ptaxSync: { synced: 3, skipped: 5, errors: [] },
-    ptaxBackfill: { updated: 2, skipped: 0 },
+it("marks a step that left items out as partial, with each reason", async () => {
+  vi.mocked(syncPrices).mockResolvedValue({
+    synced: 0,
+    errors: ["AAPL"],
+    warnings: ["Tesouro data is stale"],
+  });
+  vi.mocked(importAllDividends).mockResolvedValue({
+    ...done,
+    errors: [{ symbol: "VT", error: "No price to reinvest the dividend." }],
+    warnings: [{ symbol: "MSFT", warning: "Skipped unverified payout." }],
+  });
+  const report = await syncAll("u");
+  expect(report.prices).toMatchObject({
+    status: "partial",
+    errors: ["could not fetch AAPL"],
+    warnings: ["Tesouro data is stale"],
+  });
+  expect(report.dividends).toMatchObject({
+    status: "partial",
+    errors: ["VT: No price to reinvest the dividend."],
+    warnings: ["MSFT: Skipped unverified payout."],
+  });
+  const summary = summarizeSyncReport(report);
+  expect(summary.status).toBe("error");
+  expect(summary.issues).toContain("Dividends: VT: No price to reinvest the dividend.");
+  expect(summary.briefIssues).toEqual([
+    "Prices: could not fetch AAPL",
+    "Prices: Tesouro data is stale",
+    "Dividends: could not import VT",
+    "Dividends: skipped unverified historical payouts for MSFT",
+  ]);
+  expect(summary.counts.dividendsInserted).toBe(1);
+});
+
+it("marks a step that only warned as a warning", async () => {
+  vi.mocked(syncPrices).mockResolvedValue({ synced: 1, errors: [], warnings: ["stale"] });
+  expect((await syncAll("u")).prices).toMatchObject({ status: "warning", warnings: ["stale"] });
+});
+
+it("warns when exchange rates could not be stored, keeping the prices", async () => {
+  vi.mocked(syncUsdRates).mockResolvedValueOnce(["no current exchange rate for BRL"]);
+  expect((await syncAll("u")).prices).toMatchObject({
+    status: "warning",
+    data: { synced: 1 },
+    warnings: ["no current exchange rate for BRL"],
+  });
+
+  vi.mocked(syncUsdRates).mockRejectedValueOnce(drizzleError);
+  expect((await syncAll("u")).prices).toMatchObject({
+    status: "warning",
+    warnings: ["exchange rates: Database query failed"],
+  });
+});
+
+it("keeps SQL and bound values out of the report and the logs", async () => {
+  vi.mocked(syncPrices).mockRejectedValue(drizzleError);
+  const report = await syncAll("u");
+  expect(report.prices).toEqual({ status: "error", message: "Database query failed" });
+  const logged = vi.mocked(console.error).mock.calls.flat().join(" ");
+  expect(logged).toContain("sync.step.failed");
+  expect(logged).not.toMatch(/AAPL|987\.65|INSERT/);
+});
+
+describe("formatSyncError", () => {
+  it("keeps one line, without URL query strings", () => {
+    expect(
+      formatSyncError(new Error("GET https://x.test/v1?crumb=abc failed\n  at f")),
+    ).toBe("GET https://x.test/v1 failed");
+  });
+
+  it("hides D1 errors and URL credentials", () => {
+    expect(formatSyncError(new Error("D1_ERROR: no such column: AAPL"))).toBe(
+      "Database query failed",
+    );
+    expect(
+      formatSyncError(new Error("GET https://user:s3cret@x.test/v1?k=1 failed")),
+    ).toBe("GET https://x.test/v1 failed");
+  });
+
+  it("does not print values that are not errors", () => {
+    expect(formatSyncError({ secret: 1 })).toBe("Unknown error");
+  });
+});
+
+it("logs the status and cause identifiers, never a message", () => {
+  const cause = Object.assign(new TypeError("AAPL 987.65"), { code: "ECONNRESET" });
+  logSyncError("e", Object.assign(new Error("AAPL", { cause }), { status: 503 }));
+  logSyncError("e", new Error("wrapped", { cause: new Error("D1_ERROR: AAPL") }));
+  const [first, second] = vi.mocked(console.error).mock.calls.map((call) => String(call[1]));
+  expect(JSON.parse(String(first))).toEqual({
+    event: "e",
+    errorName: "Error",
+    httpStatus: 503,
+    causeName: "TypeError",
+    causeCode: "ECONNRESET",
+  });
+  expect(JSON.parse(String(second))).toMatchObject({ category: "database" });
+  expect(`${first}${second}`).not.toMatch(/AAPL|987/);
+});
+
+describe("summarizeSyncReport", () => {
+  const clean: SyncReport = {
+    prices: ok({ synced: 4, errors: [] }),
+    dividends: ok(done),
+    ptaxSync: ok({ synced: 3, skipped: 5, errors: [] }),
+    ptaxBackfill: ok({ updated: 2, skipped: 0 }),
   };
 
-  it("classifies a clean report as ok with accurate counts", () => {
-    const summary = analyzeSyncReport(okReport);
-    expect(summary.status).toBe("ok");
-    expect(summary.hasErrors).toBe(false);
-    expect(summary.hasWarnings).toBe(false);
-    expect(summary.failedSteps).toEqual([]);
-    expect(summary.partialSteps).toEqual([]);
-    expect(summary.warningSteps).toEqual([]);
-    expect(summary.counts).toEqual({
-      pricesSynced: 4,
-      dividendsInserted: 2,
-      dividendsSkipped: 1,
-      ptaxSynced: 3,
-      ptaxSkipped: 5,
-      snapshotsUpdated: 2,
-      snapshotsSkipped: 0,
+  it("counts what a clean run wrote", () => {
+    expect(summarizeSyncReport(clean)).toEqual({
+      status: "ok",
+      issues: [],
+      briefIssues: [],
+      counts: { pricesSynced: 4, dividendsInserted: 1, ptaxSynced: 3, snapshotsUpdated: 2 },
     });
-    expect(summary.failures).toEqual([]);
-    expect(summary.warnings).toEqual([]);
   });
 
-  it("classifies non-fatal warnings without errors as warning", () => {
-    const summary = analyzeSyncReport({
-      ...okReport,
-      prices: {
-        synced: 2,
-        errors: [],
-        warnings: ["Tesouro Direto release is partial (missing 1 bond)"],
-      },
-      dividends: {
-        inserted: 0,
-        skipped: 1,
-        errors: [],
-        warnings: [
-          { symbol: "AAPL", warning: "Skipped unverified historical payout" },
-        ],
-      },
+  it("is a warning when nothing was left out", () => {
+    const summary = summarizeSyncReport({
+      ...clean,
+      prices: { status: "warning", data: { synced: 1, errors: [] }, warnings: ["stale"] },
     });
-    expect(summary.status).toBe("warning");
-    expect(summary.hasErrors).toBe(false);
-    expect(summary.hasWarnings).toBe(true);
-    expect(summary.warningSteps).toEqual(["prices", "dividends"]);
-    expect(summary.warnings).toHaveLength(2);
+    expect(summary).toMatchObject({ status: "warning", issues: ["Prices: stale"] });
   });
 
-  it("classifies a single step failure as partial", () => {
-    const summary = analyzeSyncReport({
-      ...okReport,
-      ptaxBackfill: { error: "Error: D1 busy" },
-    });
-    expect(summary.status).toBe("partial");
-    expect(summary.hasErrors).toBe(true);
-    expect(summary.failedSteps).toEqual(["ptaxBackfill"]);
-    expect(summary.failures).toEqual(["ptaxBackfill: Error: D1 busy"]);
-  });
-
-  it("classifies non-empty per-step error lists as partial while retaining warnings", () => {
-    const summary = analyzeSyncReport({
-      prices: {
-        synced: 3,
-        errors: ["AAPL"],
-        warnings: ["Tesouro Direto data is stale"],
-      },
-      dividends: {
-        inserted: 1,
-        skipped: 0,
-        errors: [{ symbol: "MSFT", error: "Failed to fetch dividends" }],
-      },
-      ptaxSync: {
-        synced: 1,
-        skipped: 0,
-        errors: ["USD: upstream 503"],
-      },
-      ptaxBackfill: { updated: 1, skipped: 0 },
-    });
-    expect(summary.status).toBe("partial");
-    expect(summary.hasErrors).toBe(true);
-    expect(summary.hasWarnings).toBe(true);
-    expect(summary.partialSteps).toEqual(["prices", "dividends", "ptaxSync"]);
-    expect(summary.warningSteps).toEqual(["prices"]);
-    expect(summary.failures).toHaveLength(3);
-    expect(summary.warnings).toEqual(["prices: Tesouro Direto data is stale"]);
-  });
-
-  it("classifies all four steps failing as failed", () => {
-    const summary = analyzeSyncReport({
-      prices: { error: "Error: prices down" },
-      dividends: { error: "Error: dividends down" },
-      ptaxSync: { error: "Error: ptax down" },
-      ptaxBackfill: { error: "Error: backfill down" },
-    });
-    expect(summary.status).toBe("failed");
-    expect(summary.hasErrors).toBe(true);
-    expect(summary.failedSteps).toEqual([
-      "prices",
-      "dividends",
-      "ptaxSync",
-      "ptaxBackfill",
-    ]);
-  });
-
-  it("sanitizes secret tokens, Basic auth, multi-cookie headers, JSON credential fields, Drizzle queries, and multiline stacks", () => {
-    const summary = analyzeSyncReport({
-      ...okReport,
-      ptaxSync: {
-        error:
-          'Error: Authorization: Bearer topsecret123 Authorization: Basic dXNlcjpwYXNz Cookie: a=1; CF_Authorization=jwt-secret-999; session=sess-888 {"authorization":"Basic c2VjcmV0Mg==","token":"tok-777","secret":"sec-666","cookie":"c1=1; CF_Authorization=jwt-555","CF-Access-Client-Secret":"leak999"} https://user:pass@host/api?token=abc\n    at secretFn (/app/src/secret.ts:12:3)',
-      },
-      ptaxBackfill: {
-        error:
-          "Failed query: INSERT INTO transactions (account_id, symbol, quantity) VALUES (?, ?, ?)\nparams: acc-secret-1,AAPL,987.65",
-      },
-    });
-    const ptaxFailure = summary.failures[0] ?? "";
-    expect(ptaxFailure).not.toContain("topsecret123");
-    expect(ptaxFailure).not.toContain("dXNlcjpwYXNz");
-    expect(ptaxFailure).not.toContain("jwt-secret-999");
-    expect(ptaxFailure).not.toContain("sess-888");
-    expect(ptaxFailure).not.toContain("c2VjcmV0Mg==");
-    expect(ptaxFailure).not.toContain("tok-777");
-    expect(ptaxFailure).not.toContain("sec-666");
-    expect(ptaxFailure).not.toContain("jwt-555");
-    expect(ptaxFailure).not.toContain("leak999");
-    expect(ptaxFailure).not.toContain("user:pass");
-    expect(ptaxFailure).not.toContain("token=abc");
-    expect(ptaxFailure).not.toContain("\n");
-
-    const dbFailure = summary.failures[1] ?? "";
-    expect(dbFailure).not.toContain("acc-secret-1");
-    expect(dbFailure).not.toContain("AAPL");
-    expect(dbFailure).not.toContain("987.65");
-    expect(dbFailure).not.toContain("INSERT INTO");
-  });
-
-  it("never logs raw Drizzle errors or query parameters from syncAll", async () => {
-    const drizzleErr = Object.assign(
-      new Error(
-        "Failed query: INSERT INTO transactions (account_id, symbol, quantity) VALUES (?, ?, ?)\nparams: acc-secret-1,AAPL,987.65",
-      ),
-      {
-        code: "SQLITE_BUSY",
-        query: "INSERT INTO transactions ...",
-        params: ["acc-secret-1", "AAPL", 987.65],
-      },
-    );
-    vi.mocked(syncPrices).mockRejectedValueOnce(drizzleErr);
-
-    const report = await syncAll("u");
-    expect("error" in report.prices && report.prices.error).not.toContain("acc-secret-1");
-    expect("error" in report.prices && report.prices.error).not.toContain("AAPL");
-    expect("error" in report.prices && report.prices.error).not.toContain("987.65");
-
-    const loggedCalls = vi.mocked(console.error).mock.calls;
-    expect(loggedCalls.length).toBeGreaterThan(0);
-    for (const args of loggedCalls) {
-      for (const arg of args) {
-        expect(arg).not.toBeInstanceOf(Error);
-      }
-      const serialized = args.map(String).join(" ");
-      expect(serialized).not.toContain("acc-secret-1");
-      expect(serialized).not.toContain("AAPL");
-      expect(serialized).not.toContain("987.65");
-      expect(serialized).not.toContain("INSERT INTO");
-    }
+  it.each<[string, Partial<SyncReport>]>([
+    ["a step threw", { ptaxBackfill: { status: "error", message: "busy" } }],
+    [
+      "an item failed",
+      { prices: { status: "partial", data: { synced: 0, errors: ["X"] }, errors: ["x"], warnings: [] } },
+    ],
+  ])("is an error when %s", (_name, change) => {
+    expect(summarizeSyncReport({ ...clean, ...change }).status).toBe("error");
   });
 });

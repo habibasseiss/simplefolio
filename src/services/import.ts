@@ -15,6 +15,7 @@ import {
 } from "@/domain/transaction/csv";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { registerInstrument } from "./transactions";
+import { defined } from "@/domain/required";
 
 export type RowResult =
   | {
@@ -96,7 +97,7 @@ export async function batchImport(
     const transactionsToInsert = orderedRows.map(
       ({ accountName, transaction }) => ({
         ...transaction,
-        accountId: resolved.byKey.get(accountKey(accountName))!.id,
+        accountId: defined(resolved.byKey.get(accountKey(accountName))).id,
       }),
     );
 
@@ -121,7 +122,7 @@ export async function batchImport(
   return toImportResult(
     rows.map((row) => {
       if (!isValid(row)) return toError(row);
-      const account = resolved.byKey.get(accountKey(row.accountName))!;
+      const account = defined(resolved.byKey.get(accountKey(row.accountName)));
       return {
         row: row.row,
         status: "ok",

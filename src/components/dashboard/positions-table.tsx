@@ -23,6 +23,8 @@ import {
 import type { Holding } from "@/domain/portfolio/holdings"
 import { formatCurrency, formatNumber } from "@/lib/format"
 
+const missing = <span className="text-muted-foreground">—</span>
+
 export function PositionsTable({
   holdings,
   currency,
@@ -97,8 +99,7 @@ function PositionRow({
   currency: string
   totalValue: number
 }) {
-  const { symbol, instrumentType, name, price, value, pnl, pnlPct } = holding
-  const missing = <span className="text-muted-foreground">—</span>
+  const { symbol, instrumentType, name, price, value } = holding
 
   return (
     <TableRow>
@@ -128,31 +129,36 @@ function PositionRow({
       <TableCell className="text-right tabular-nums font-medium">
         {value !== null ? formatCurrency(value, currency) : missing}
       </TableCell>
-      {expanded && (
-        <TableCell className="text-right tabular-nums">
-          {pnl !== null ? (
-            <div className={gainLossClass(pnl)}>
-              <span>
-                {plusSign(pnl)}
-                {formatCurrency(pnl, currency)}
-              </span>
-              {pnlPct !== null && (
-                <span className="block text-xs">
-                  {plusSign(pnlPct)}
-                  {pnlPct.toFixed(2)}%
-                </span>
-              )}
-            </div>
-          ) : (
-            missing
-          )}
-        </TableCell>
-      )}
+      {expanded && <PnlCell holding={holding} currency={currency} />}
       <TableCell className="text-right tabular-nums text-muted-foreground">
         {totalValue > 0 && value !== null
           ? `${((value / totalValue) * 100).toFixed(1)}%`
           : "—"}
       </TableCell>
     </TableRow>
+  )
+}
+
+function PnlCell({ holding, currency }: { holding: Holding; currency: string }) {
+  const { pnl, pnlPct } = holding
+  return (
+    <TableCell className="text-right tabular-nums">
+      {pnl !== null ? (
+        <div className={gainLossClass(pnl)}>
+          <span>
+            {plusSign(pnl)}
+            {formatCurrency(pnl, currency)}
+          </span>
+          {pnlPct !== null && (
+            <span className="block text-xs">
+              {plusSign(pnlPct)}
+              {pnlPct.toFixed(2)}%
+            </span>
+          )}
+        </div>
+      ) : (
+        missing
+      )}
+    </TableCell>
   )
 }

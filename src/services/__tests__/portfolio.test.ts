@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { findUsdRates } from "@/data/fx-rates";
 import { findPrices } from "@/data/prices";
 import { findSymbolNames } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
@@ -8,6 +9,7 @@ import { loadPortfolio } from "../portfolio";
 
 vi.mock("next/cache", () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock("@/integrations/yahoo");
+vi.mock("@/data/fx-rates");
 vi.mock("@/data/prices");
 vi.mock("@/data/symbols");
 vi.mock("@/data/transactions");
@@ -22,6 +24,7 @@ beforeEach(() => {
     if (!rate) throw new Error("unavailable");
     return rate;
   });
+  vi.mocked(findUsdRates).mockResolvedValue(new Map());
   vi.mocked(findSymbolNames).mockResolvedValue(new Map([["VT", "World"]]));
 });
 
@@ -43,6 +46,20 @@ describe("loadConverter", () => {
   it("makes no request when nothing needs converting", async () => {
     await loadConverter(["BRL"], "BRL");
     expect(fetchUsdRate).not.toHaveBeenCalled();
+  });
+
+  it("prefers today's stored rate and only asks for the missing ones", async () => {
+    vi.mocked(findUsdRates).mockResolvedValue(new Map([["BRL", 4]]));
+    const { rateOf } = await loadConverter(["USD", "GBP"], "BRL");
+    expect(rateOf("USD")).toBe(4);
+    expect(rateOf("GBP")).toBe(5);
+    expect(fetchUsdRate).toHaveBeenCalledExactlyOnceWith("GBP");
+  });
+
+  it("asks the provider when the stored rates cannot be read", async () => {
+    vi.mocked(findUsdRates).mockRejectedValue(new Error("D1 down"));
+    const { rateOf } = await loadConverter(["USD"], "BRL");
+    expect(rateOf("USD")).toBe(5);
   });
 });
 
@@ -106,7 +123,7 @@ describe("loadPortfolio", () => {
     const portfolio = await loadPortfolio("default", "XXX");
 
     expect(portfolio.currency).toBe("USD");
-    expect(portfolio.holdings[0].value).toBe(220);
+    expect(portfolio.holdings[0]?.value).toBe(220);
     expect(portfolio.warnings[0]).toContain("XXX exchange rate is unavailable");
   });
 });

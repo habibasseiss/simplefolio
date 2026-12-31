@@ -6,6 +6,7 @@ import {
   assertCleanOpenNextOutput,
   assertNoLocalEnvFiles,
 } from "../../scripts/cf-build-guard";
+import { defined } from "@/domain/required";
 
 const tempDirs: string[] = [];
 
@@ -17,7 +18,7 @@ async function makeTempDir(): Promise<string> {
 
 afterEach(async () => {
   while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!;
+    const dir = defined(tempDirs.pop());
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -25,9 +26,7 @@ afterEach(async () => {
 describe("Cloudflare clean build guard (scripts/cf-build-guard.ts)", () => {
   it("allows a clean project directory with only .env.example", async () => {
     const dir = await makeTempDir();
-    await writeFile(join(dir, ".env.example"), "CRON_SECRET=example\n");
-    await mkdir(join(dir, "workers/sync"), { recursive: true });
-    await writeFile(join(dir, "workers/sync/wrangler.jsonc"), "{}\n");
+    await writeFile(join(dir, ".env.example"), "API_SECRET=example\n");
 
     await expect(assertNoLocalEnvFiles(dir)).resolves.toBeUndefined();
   });
@@ -39,14 +38,11 @@ describe("Cloudflare clean build guard (scripts/cf-build-guard.ts)", () => {
     ".env.production.local",
     ".dev.vars",
     ".dev.vars.staging",
-    "workers/sync/.dev.vars",
-    "workers/tesouro/.env",
   ])("fails closed when local env file %s exists without reading or leaking its contents", async (relPath) => {
     const dir = await makeTempDir();
     const target = join(dir, relPath);
-    await mkdir(resolve(target, ".."), { recursive: true });
     const sentinel = "SYNTHETIC_SENTINEL_SECRET_DO_NOT_LEAK_42";
-    await writeFile(target, `CRON_SECRET=${sentinel}\n`);
+    await writeFile(target, `API_SECRET=${sentinel}\n`);
 
     await expect(assertNoLocalEnvFiles(dir)).rejects.toSatisfy((error: unknown) => {
       expect(error).toBeInstanceOf(Error);
@@ -74,10 +70,10 @@ describe("Cloudflare clean build guard (scripts/cf-build-guard.ts)", () => {
     const dir = await makeTempDir();
     const openNextDir = join(dir, ".open-next");
     await mkdir(join(openNextDir, "cloudflare"), { recursive: true });
-    const sentinel = "SYNTHETIC_EMBEDDED_CRON_SECRET_99";
+    const sentinel = "SYNTHETIC_EMBEDDED_API_SECRET_99";
     await writeFile(
       join(openNextDir, "cloudflare/next-env.mjs"),
-      `export const production = {"CRON_SECRET":"${sentinel}"};\nexport const development = {};\nexport const test = {};\n`,
+      `export const production = {"API_SECRET":"${sentinel}"};\nexport const development = {};\nexport const test = {};\n`,
     );
 
     await expect(assertCleanOpenNextOutput(openNextDir)).rejects.toSatisfy(
@@ -103,7 +99,7 @@ describe("Cloudflare clean build guard (scripts/cf-build-guard.ts)", () => {
     const sentinel = "SYNTHETIC_COPIED_DOTENV_88";
     await writeFile(
       join(openNextDir, "server-functions/default/.env"),
-      `CRON_SECRET=${sentinel}\n`,
+      `API_SECRET=${sentinel}\n`,
     );
 
     await expect(assertCleanOpenNextOutput(openNextDir)).rejects.toSatisfy(

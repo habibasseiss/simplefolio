@@ -8,7 +8,7 @@ import {
   findAccountById,
   findAccounts,
   updateAccount,
-} from "@/data/d1/accounts";
+} from "@/data/accounts";
 import {
   findRefundableSymbols,
   findSymbol,
@@ -16,7 +16,7 @@ import {
   saveSymbol,
   saveWithholdingRefundable,
   type SymbolInput,
-} from "@/data/d1/symbols";
+} from "@/data/symbols";
 import {
   findForeignRateDates,
   findTradedInstruments,
@@ -26,7 +26,7 @@ import {
   type TradedInstrument,
   type TransactionFilter,
   type TransactionRow,
-} from "@/data/d1/transactions";
+} from "@/data/transactions";
 import { setTestDbResolver, type Database } from "@/data/db";
 import {
   accounts,
@@ -58,6 +58,7 @@ import { serializeTransactions } from "@/domain/transaction/csv";
 import type { FxSnapshots } from "@/domain/transaction/fx-snapshots.types";
 import type { TransactionType } from "@/domain/transaction/transaction.types";
 import { createLocalD1, type LocalD1Handle } from "./setup";
+import { defined } from "../../src/domain/required";
 
 type AssertExact<A, B> = [A] extends [B]
   ? [B] extends [A]
@@ -221,9 +222,9 @@ type ContractChecks = {
     TransactionsFacade.TransactionRow,
     ExpectedTransactionRow
   >;
-  TransactionRowOmitsSequence: AssertExact<
-    "sequence" extends keyof TransactionsFacade.TransactionRow ? true : false,
-    false
+  TransactionRowSequence: AssertExact<
+    TransactionsFacade.TransactionRow["sequence"],
+    number | undefined
   >;
   TradedInstrument: AssertExact<
     TransactionsFacade.TradedInstrument,
@@ -312,7 +313,7 @@ const _contractChecks: _VerifyAllContractsPass = {
   saveWithholdingRefundable: true,
   saveWithholdingRefundableParams: true,
   TransactionRow: true,
-  TransactionRowOmitsSequence: true,
+  TransactionRowSequence: true,
   TradedInstrument: true,
   findTransactions: true,
   findTransactionsParams: true,
@@ -483,15 +484,21 @@ async function insertTransactions(
   }
 }
 
+/** A `findTransactions` row: public columns plus its recorded-order rank. */
+function assertRankedTransactionShape(row: TransactionRow): void {
+  expect(row.sequence).toEqual(expect.any(Number));
+  assertAccountShape(row);
+}
+
+/** A single row, as a form reads it: no rank at all. */
 function assertPublicTransactionShape(row: TransactionRow): void {
-  expect("sequence" in row).toBe(false);
   expect(Object.keys(row)).not.toContain("sequence");
-  expect(Object.getOwnPropertyNames(row)).not.toContain("sequence");
-  const serialized = JSON.stringify(row);
-  expect(serialized).not.toContain('"sequence"');
-  const parsed = JSON.parse(serialized) as Record<string, unknown>;
-  expect("sequence" in parsed).toBe(false);
-  expect(Object.getOwnPropertySymbols(parsed)).toEqual([]);
+  expect(JSON.stringify(row)).not.toContain('"sequence"');
+  assertAccountShape(row);
+}
+
+function assertAccountShape(row: TransactionRow): void {
+  expect(Object.getOwnPropertySymbols(row)).toEqual([]);
   expect(row.account).toEqual({
     id: expect.any(String),
     name: expect.any(String),
@@ -525,9 +532,9 @@ describe("D1 accounts, symbols and transaction reads", () => {
     });
     const usersAfterFirst = await db.select().from(users);
     expect(usersAfterFirst).toHaveLength(1);
-    expect(usersAfterFirst[0].id).toBe("user-a");
-    expect(usersAfterFirst[0].name).toBe("Default User");
-    const ownerACreatedAt = usersAfterFirst[0].createdAt;
+    expect(usersAfterFirst[0]?.id).toBe("user-a");
+    expect(usersAfterFirst[0]?.name).toBe("Default User");
+    const ownerACreatedAt = usersAfterFirst[0]?.createdAt;
 
     // Second account for user-a reuses existing owner row without altering name or createdAt.
     await db
@@ -543,9 +550,9 @@ describe("D1 accounts, symbols and transaction reads", () => {
       .select()
       .from(users)
       .where(eq(users.id, "user-a"));
-    expect(ownerARowAfterSecond.name).toBe("Custom Owner A");
-    expect(ownerARowAfterSecond.createdAt.getTime()).toBe(
-      ownerACreatedAt.getTime(),
+    expect(ownerARowAfterSecond?.name).toBe("Custom Owner A");
+    expect(ownerARowAfterSecond?.createdAt.getTime()).toBe(
+      ownerACreatedAt?.getTime(),
     );
 
     // Third account for user-a (another USD account for duplicate-symbol cross-account checks)
@@ -581,7 +588,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
     expect(allUsers.map((u) => u.id).sort()).toEqual(["user-a", "user-b"]);
     expect(
       allUsers.find((u) => u.id === "user-a")?.createdAt.getTime(),
-    ).toBe(ownerACreatedAt.getTime());
+    ).toBe(ownerACreatedAt?.getTime());
 
     // Seed transactions across user-a (duplicate AAPL across 2 accounts, TESOURO bond in BRL,
     // dividend-only KO, closed position MSFT) and user-b (same symbol AAPL).
@@ -767,7 +774,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
 
     const userBAccounts = await findAccounts("user-b");
     expect(userBAccounts).toHaveLength(1);
-    expect(userBAccounts[0]._count.transactions).toBe(1);
+    expect(userBAccounts[0]?._count.transactions).toBe(1);
 
     // findAccountById scoping
     expect((await findAccountById(ownerAUsd.id, "user-a"))?.name).toBe(
@@ -780,7 +787,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
     // findTransactions scoping + filters (empty, accountId, accountCurrency, symbol, inclusive until)
     const allA = await findTransactions("user-a");
     expect(allA).toHaveLength(7);
-    for (const row of allA) assertPublicTransactionShape(row);
+    for (const row of allA) assertRankedTransactionShape(row);
     expect(allA.some((tx) => tx.id === "tx-b-aapl")).toBe(false);
 
     const allAWithEmptyFilter = await findTransactions("user-a", {});
@@ -798,7 +805,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       accountId: ownerAUsd2.id,
     });
     expect(onlyUsd2.map((tx) => tx.id)).toEqual(["tx-a-aapl-2"]);
-    expect(onlyUsd2[0].account).toEqual({
+    expect(onlyUsd2[0]?.account).toEqual({
       id: ownerAUsd2.id,
       name: "Schwab USD",
       currency: "USD",
@@ -809,7 +816,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       accountCurrency: "BRL",
     });
     expect(brlOnly.map((tx) => tx.id)).toEqual(["tx-a-bond"]);
-    expect(brlOnly[0].purchaseRate).toBe(6.25);
+    expect(brlOnly[0]?.purchaseRate).toBe(6.25);
 
     // Filter by symbol across duplicate accounts (excludes user-b's AAPL)
     const aaplA = await findTransactions("user-a", { symbol: "AAPL" });
@@ -1121,7 +1128,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       "tx-tie-2-buy",
       "tx-tie-1-buy",
     ]);
-    for (const row of vtRows) assertPublicTransactionShape(row);
+    for (const row of vtRows) assertRankedTransactionShape(row);
 
     // Verify domain position calculations work on rows returned by findTransactions
     const qqqRows = await findTransactions("owner", { symbol: "QQQ" });
@@ -1170,7 +1177,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       "tx-auto-seq-2",
       "tx-auto-seq-1",
     ]);
-    for (const row of bndRows) assertPublicTransactionShape(row);
+    for (const row of bndRows) assertRankedTransactionShape(row);
 
     // Verify foreign rate dates include both trade dates and settlement dates without duplicates
     const rateDates = await findForeignRateDates("owner");
@@ -1259,13 +1266,13 @@ describe("D1 accounts, symbols and transaction reads", () => {
 
     const reproRows = await findTransactions("tie-owner", { symbol: "REPRO" });
 
-    // Public contract: newest-first (date DESC, createdAt DESC, sequence DESC), sequence hidden
+    // Newest-first (date DESC, createdAt DESC, sequence DESC); the CSV omits sequence
     expect(reproRows.map((tx) => tx.id)).toEqual([
       "repro-buy-second",
       "repro-buy-first",
       "repro-sell",
     ]);
-    for (const row of reproRows) assertPublicTransactionShape(row);
+    for (const row of reproRows) assertRankedTransactionShape(row);
     const csv = serializeTransactions(reproRows);
     expect(csv.split("\n")[0]).not.toContain("sequence");
     expect(csv).not.toContain("101");
@@ -1288,7 +1295,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
     expect(reproPos.shares).toBe(15);
     expect(reproPos.cost).toBeCloseTo(2500, 6);
 
-    // Shallow spreads inside domain/service paths must preserve the internal tie rank
+    // Shallow spreads inside domain/service paths must preserve the tie rank
     const spreadPos = buildPositions(
       reproRows.map((tx) => ({ ...tx })),
       () => 1,
@@ -1321,14 +1328,14 @@ describe("D1 accounts, symbols and transaction reads", () => {
     });
     const reproChart = computeChart(reproRows, reproPrices, () => 1);
     expect(reproChart).toHaveLength(1);
-    expect(reproChart[0].cost).toBeCloseTo(2500, 6);
-    expect(reproChart[0].value).toBeCloseTo(3000, 6);
+    expect(reproChart[0]?.cost).toBeCloseTo(2500, 6);
+    expect(reproChart[0]?.value).toBeCloseTo(3000, 6);
     const reproContrib = computeContributionChart(
       reproRows,
       reproPrices,
       () => 1,
     );
-    expect(reproContrib[0].value).toBeCloseTo(3000, 6);
+    expect(reproContrib[0]?.value).toBeCloseTo(3000, 6);
     const reproSummary = summarizePortfolio(
       {
         transactions: reproRows,
@@ -1339,7 +1346,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       reproDay,
     );
     expect(reproSummary.cost).toBeCloseTo(2500, 6);
-    expect(reproSummary.chart[0].cost).toBeCloseTo(2500, 6);
+    expect(reproSummary.chart[0]?.cost).toBeCloseTo(2500, 6);
 
     // Tax report path (PTAX sell rate 5.0):
     // Buy 10@100 -> 5000 BRL -> Sell 5@150 releases 2500 BRL vs proceeds 3750 BRL => +1250 BRL gain
@@ -1487,7 +1494,7 @@ describe("D1 accounts, symbols and transaction reads", () => {
       new Map([["MIXTIE", [{ date: mixDay2, close: 150, currency: "USD" }]]]),
       () => 1,
     );
-    expect(mixChart[0].cost).toBeCloseTo(1500, 6);
+    expect(mixChart[0]?.cost).toBeCloseTo(1500, 6);
     const mixTax = buildTaxReport(2025, mixRows, () => ({ buy: 5, sell: 5 }));
     expect(mixTax.assets[0]).toMatchObject({
       symbol: "MIXTIE",
@@ -1593,8 +1600,8 @@ describe("D1 accounts, symbols and transaction reads", () => {
     // Include duplicates and an unknown ticker in the lookup list
     const lookupInput = [
       ...tickers101,
-      tickers101[0],
-      tickers101[100],
+      defined(tickers101[0]),
+      defined(tickers101[100]),
       "NOT_IN_DB",
     ];
     const names = await findSymbolNames(lookupInput);

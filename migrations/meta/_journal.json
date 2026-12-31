@@ -15,6 +15,13 @@
       "when": 1798602119859,
       "tag": "0001_dividend_import_events",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798689888172,
+      "tag": "0002_tesouro_bonds",
+      "breakpoints": true
     }
   ]
 }

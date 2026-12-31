@@ -33,6 +33,8 @@ export function retirementStep({
   let desiredSpending = plan.annualExpenses
 
   switch (plan.strategy) {
+    case "fixed":
+      break
     case "percentage":
       desiredSpending = pension + balance * rate * netFraction
       break

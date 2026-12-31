@@ -1,20 +1,18 @@
 "use client"
 
 import type { ActionResult } from "@/actions/types"
-import {
-  AccountField,
-  CheckboxField,
-  FormError,
-  FormField,
-  NativeSelect,
-  toDateInputValue,
-} from "@/components/form-field"
+import { CheckboxField, FormField, NativeSelect } from "@/components/form-field"
 import { SymbolCombobox } from "@/components/symbol-combobox"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import {
+  DateField,
+  feeLabel,
+  NumberField,
+  TransactionFormShell,
+} from "@/components/transaction-form-shell"
 import type { Transaction } from "@/domain/transaction/transaction.types"
 import { TRANSACTION_TYPES } from "@/domain/transaction/transaction.types"
-import { useActionState, useState } from "react"
+import { useFormAction } from "@/hooks/use-form-action"
+import { useState } from "react"
 
 interface TransactionFormProps {
   action: (prev: ActionResult, formData: FormData) => Promise<ActionResult>
@@ -27,27 +25,27 @@ interface TransactionFormProps {
 
 export function TransactionForm({
   action,
-  defaultValues,
+  defaultValues = {},
   accounts,
   defaultAccountId,
-  submitLabel = "Save",
+  submitLabel,
   nraTaxRate,
 }: TransactionFormProps) {
-  const [state, formAction, isPending] = useActionState(action, {})
-  const errors = state.fieldErrors
+  const form = useFormAction(action)
+  const { errors } = form
   const [selectedType, setSelectedType] = useState(
-    defaultValues?.type ?? "BUY",
+    defaultValues.type ?? "BUY",
   )
 
   return (
-    <form action={formAction} className="flex flex-col gap-6">
-      <AccountField
-        accounts={accounts}
-        defaultAccountId={defaultAccountId}
-        errors={errors?.accountId}
-      />
-
-      <FormField id="type" label="Type" errors={errors?.type}>
+    <TransactionFormShell
+      form={form}
+      accounts={accounts}
+      defaultAccountId={defaultAccountId}
+      defaultNotes={defaultValues.notes}
+      submitLabel={submitLabel}
+    >
+      <FormField id="type" label="Type" errors={errors.type}>
         <NativeSelect
           id="type"
           name="type"
@@ -62,95 +60,80 @@ export function TransactionForm({
         </NativeSelect>
       </FormField>
 
-      <FormField id="symbol" label="Symbol / ISIN" errors={errors?.symbol}>
-        <SymbolCombobox defaultValue={defaultValues?.symbol} />
+      <FormField id="symbol" label="Symbol / ISIN" errors={errors.symbol}>
+        <SymbolCombobox defaultValue={defaultValues.symbol} />
       </FormField>
 
-      <FormField id="date" label="Date" errors={errors?.date}>
-        <Input
-          id="date"
-          name="date"
-          type="date"
-          defaultValue={toDateInputValue(defaultValues?.date)}
-          required
-        />
-      </FormField>
+      <DateField defaultValue={defaultValues.date} errors={errors.date} />
 
       <div className="grid grid-cols-2 gap-4">
-        <FormField id="quantity" label="Quantity" errors={errors?.quantity}>
-          <Input
-            id="quantity"
-            name="quantity"
-            type="number"
-            step="any"
-            min="0"
-            placeholder="0"
-            defaultValue={defaultValues?.quantity}
-            required
-          />
-        </FormField>
-
-        <FormField id="unitPrice" label="Unit Price" errors={errors?.unitPrice}>
-          <Input
-            id="unitPrice"
-            name="unitPrice"
-            type="number"
-            step="any"
-            min="0"
-            placeholder="0.00"
-            defaultValue={defaultValues?.unitPrice}
-            required
-          />
-        </FormField>
-      </div>
-
-      <FormField
-        id="fee"
-        label={selectedType === "SELL" ? "Fee / Tax (optional)" : "Fee (optional)"}
-        errors={errors?.fee}
-      >
-        <Input
-          id="fee"
-          name="fee"
-          type="number"
+        <NumberField
+          id="quantity"
+          label="Quantity"
+          errors={errors.quantity}
+          step="any"
+          min="0"
+          placeholder="0"
+          defaultValue={defaultValues.quantity}
+          required
+        />
+        <NumberField
+          id="unitPrice"
+          label="Unit Price"
+          errors={errors.unitPrice}
           step="any"
           min="0"
           placeholder="0.00"
-          defaultValue={defaultValues?.fee ?? 0}
+          defaultValue={defaultValues.unitPrice}
+          required
         />
-      </FormField>
+      </div>
 
-      {selectedType === "DIVIDEND" && nraTaxRate != null && (
-        <CheckboxField
-          id="applyNraTax"
-          value={nraTaxRate}
-          label={<>Apply NRA tax withholding ({(nraTaxRate * 100).toFixed(0)}%)</>}
-          defaultChecked={defaultValues?.nraTax != null}
-        />
-      )}
+      <NumberField
+        id="fee"
+        label={feeLabel(selectedType)}
+        errors={errors.fee}
+        step="any"
+        min="0"
+        placeholder="0.00"
+        defaultValue={defaultValues.fee ?? 0}
+      />
 
-      {selectedType === "BUY" && (
-        <CheckboxField
-          id="reinvestDividends"
-          label="Reinvest dividends (DRIP)"
-          defaultChecked={defaultValues?.reinvestDividends ?? false}
-        />
-      )}
+      <TypeOptions
+        type={selectedType}
+        nraTaxRate={nraTaxRate}
+        defaultValues={defaultValues}
+      />
+    </TransactionFormShell>
+  )
+}
 
-      <FormField id="notes" label="Notes (optional)" errors={errors?.notes}>
-        <Input
-          id="notes"
-          name="notes"
-          placeholder="Any additional notes"
-          defaultValue={defaultValues?.notes ?? ""}
-        />
-      </FormField>
-
-      <FormError message={state.error} />
-
-      <Button type="submit" disabled={isPending} className="w-fit">
-        {isPending ? "Saving…" : submitLabel}
-      </Button>
-    </form>
+/** The checkbox that only applies to the selected type. */
+function TypeOptions({
+  type,
+  nraTaxRate,
+  defaultValues,
+}: {
+  type: string
+  nraTaxRate?: number | null
+  defaultValues: Partial<Transaction>
+}) {
+  if (type === "DIVIDEND" && nraTaxRate != null) {
+    return (
+      <CheckboxField
+        id="applyNraTax"
+        value={nraTaxRate}
+        label={<>Apply NRA tax withholding ({(nraTaxRate * 100).toFixed(0)}%)</>}
+        defaultChecked={defaultValues.nraTax != null}
+      />
+    )
+  }
+  if (type !== "BUY") return null
+  return (
+    <CheckboxField
+      id="reinvestDividends"
+      label="Reinvest dividends (DRIP)"
+      defaultChecked={defaultValues.reinvestDividends ?? false}
+    />
   )
 }

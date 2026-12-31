@@ -106,44 +106,6 @@ describe("TesouroBondCombobox freshness status", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
-
-  it("shows a visible warning when /api/tesouro/bonds reports partial latest-day coverage", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify([
-            {
-              id: "abc",
-              title: "Tesouro Selic 2029",
-              maturityDate: "2029-03-01",
-              baseDate: "2025-12-02",
-              puCompra: 15000.5,
-              taxaCompra: 0.1,
-            },
-          ]),
-          {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json",
-              "X-Tesouro-Status": "partial",
-              "X-Tesouro-Latest-Date": "2025-12-02",
-              "X-Tesouro-Missing-Count": "2",
-              "X-Tesouro-Warning":
-                "Tesouro Direto release for 2025-12-02 is missing latest quotes for 2 unmatured bonds (Tesouro T18 2029, Tesouro T19 2029).",
-            },
-          },
-        ),
-      ),
-    );
-
-    render(<TesouroBondCombobox />);
-
-    const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("missing latest quotes");
-    expect(status.textContent).toContain("Tesouro T18 2029");
-    expect(await screen.findByText("Tesouro Selic 2029")).toBeInTheDocument();
-  });
 });
 
 describe("SyncTesouroButton stale visibility", () => {
@@ -172,13 +134,11 @@ describe("SyncTesouroButton stale visibility", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("shows a warning toast when Tesouro release has missing latest-day quotes", async () => {
+  it("does not claim prices are up to date when the download failed", async () => {
     vi.mocked(syncBondPricesAction).mockResolvedValue({
-      synced: 1,
+      synced: 0,
       errors: [],
-      warnings: [
-        "Tesouro Direto release for 2025-12-02 is missing latest quotes for 2 unmatured bonds (Tesouro T18 2029, Tesouro T19 2029).",
-      ],
+      warnings: ["Tesouro Direto quotes could not be refreshed: down"],
     });
 
     const user = userEvent.setup();
@@ -187,12 +147,10 @@ describe("SyncTesouroButton stale visibility", () => {
     await user.click(screen.getByRole("button", { name: "Sync Bond Prices" }));
 
     await waitFor(() => {
-      expect(toast.warning).toHaveBeenCalledWith(
-        "Bond prices synced with warnings",
-        expect.objectContaining({
-          description: expect.stringContaining("missing latest quotes"),
-        }),
-      );
+      expect(toast.warning).toHaveBeenCalledWith("Bond prices were not updated", {
+        id: "toast-1",
+        description: "Tesouro Direto quotes could not be refreshed: down",
+      });
     });
     expect(toast.success).not.toHaveBeenCalled();
   });

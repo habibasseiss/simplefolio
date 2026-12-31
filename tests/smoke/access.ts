@@ -1,14 +1,11 @@
 import { pathToFileURL } from "node:url";
-import { sanitizeSyncMessage } from "../../src/services/sync/report";
-import { runScheduledSync, ScheduledSyncError } from "../../workers/sync";
+import { defined } from "../../src/domain/required";
 
 export type SmokeIdentity =
   | "anonymous"
-  | "public-cron"
   | "agent"
   | "owner"
-  | "alternate-domain"
-  | "internal-cron";
+  | "alternate-domain";
 
 export type SmokeCheckStatus = "pass" | "fail" | "skip";
 
@@ -43,18 +40,12 @@ export interface AccessSmokeOptions {
   ownerCookie?: string;
   /** Additional owner headers (for isolated local synthetic harnesses). */
   ownerHeaders?: Record<string, string>;
-  /** Shared `CRON_SECRET` used to verify public cron is denied even with Bearer, and internal binding succeeds. */
-  cronSecret?: string;
   /** Optional `workers.dev` or preview URLs to verify disabled. */
   alternateUrls?: readonly string[];
   /** How long an alternate URL may take before its check fails (default 10s). */
   alternateTimeoutMs?: number;
-  /** When true, fails if agent/owner/cron credentials are omitted instead of skipping. */
+  /** When true, fails if agent/owner credentials are omitted instead of skipping. */
   requireAllIdentities?: boolean;
-  /** Optional Worker `Fetcher` for in-process / Miniflare verification of `runScheduledSync`. */
-  internalAppFetcher?: Fetcher;
-  /** When true, fails if `internalAppFetcher` is not provided. */
-  requireInternalCheck?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -83,10 +74,11 @@ export function redactSmokeText(
   text: string,
   secrets: readonly (string | undefined)[],
 ): string {
-  const nonEmpty = secrets.filter(
-    (s): s is string => typeof s === "string" && s.trim().length > 0,
-  );
-  return sanitizeSyncMessage(text, nonEmpty);
+  let clean = text.split(/\r?\n/, 1)[0] ?? "";
+  for (const secret of secrets) {
+    if (secret?.trim()) clean = clean.split(secret).join("[REDACTED]");
+  }
+  return clean.slice(0, 300);
 }
 
 /**
@@ -207,18 +199,6 @@ function isUnreachableError(error: unknown): boolean {
   );
 }
 
-/**
- * Verifies that public `/api/cron/*` was denied at the edge (Access redirect or
- * WAF/Access 403) or at the Worker proxy boundary (`403 Forbidden`). Never
- * accepts 401 (which would mean ingress passed), 404, 405, or 503.
- */
-function isPublicCronDeniedResponse(response: Response, body: string): boolean {
-  if (isAccessBlockedResponse(response, body)) {
-    return true;
-  }
-  return response.status === 403;
-}
-
 function hasNoSharedCaching(response: Response): { ok: boolean; detail: string } {
   const cc = (response.headers.get("cache-control") ?? "").toLowerCase();
   const cdnCc = (
@@ -261,7 +241,6 @@ export async function runAccessSmoke(
     options.agentClientId,
     options.agentClientSecret,
     options.ownerCookie,
-    options.cronSecret,
     ...Object.values(options.ownerHeaders ?? {}),
   ];
 
@@ -360,72 +339,8 @@ export async function runAccessSmoke(
     };
   });
 
-  await record("anonymous POST /api/cron/sync blocked", "anonymous", async () => {
-    const { response, body } = await requestPath("/api/cron/sync", { method: "POST" });
-    const blocked = isPublicCronDeniedResponse(response, body);
-    return {
-      ok: blocked,
-      httpStatus: response.status,
-      detail: blocked
-        ? `denied (HTTP ${response.status})`
-        : `expected Access redirect or 403 denial, got HTTP ${response.status}`,
-    };
-  });
-
   // ---------------------------------------------------------------------------
-  // 2. Public cron with valid Bearer + spoofed internal headers — MUST be denied
-  // ---------------------------------------------------------------------------
-  if (options.cronSecret && options.cronSecret.trim().length > 0) {
-    await record("public POST /api/cron/sync denied even with valid Bearer", "public-cron", async () => {
-      const { response, body } = await requestPath("/api/cron/sync", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${options.cronSecret}`,
-          accept: "application/json",
-        },
-      });
-      const denied = isPublicCronDeniedResponse(response, body);
-      return {
-        ok: denied,
-        httpStatus: response.status,
-        detail: denied
-          ? `denied on public ingress (HTTP ${response.status})`
-          : `SECURITY FAILURE: public cron accepted or returned unexpected HTTP ${response.status}`,
-      };
-    });
-
-    await record("public POST /api/cron/sync denied with Bearer + spoofed internal headers", "public-cron", async () => {
-      const { response, body } = await requestPath("/api/cron/sync", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${options.cronSecret}`,
-          "x-internal-cron": "1",
-          "x-service-binding": "simplefolio-sync",
-          "x-forwarded-host": "cron.simplefolio.internal",
-        },
-      });
-      const denied = isPublicCronDeniedResponse(response, body);
-      return {
-        ok: denied,
-        httpStatus: response.status,
-        detail: denied
-          ? `denied spoofed internal request (HTTP ${response.status})`
-          : `SECURITY FAILURE: spoofed internal cron returned HTTP ${response.status}`,
-      };
-    });
-  } else {
-    checks.push({
-      name: "public POST /api/cron/sync denied even with valid Bearer",
-      identity: "public-cron",
-      status: requireAll ? "fail" : "skip",
-      detail: requireAll
-        ? "CRON_SECRET is required to verify public cron denial with valid Bearer"
-        : "Skipped: CRON_SECRET not provided",
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // 3. Agent service token — allowed ONLY on `/api/agent/*`, denied elsewhere
+  // 2. Agent service token — allowed ONLY on `/api/agent/*`, denied elsewhere
   // ---------------------------------------------------------------------------
   if (options.agentClientId && options.agentClientSecret) {
     const agentHeaders: Record<string, string> = {
@@ -547,29 +462,9 @@ export async function runAccessSmoke(
           : `SECURITY FAILURE: agent POST to Server Action bypassed Access and returned HTTP ${response.status}`,
       };
     });
-
-    if (options.cronSecret && options.cronSecret.trim().length > 0) {
-      await record("agent POST /api/cron/sync denied even with Bearer", "agent", async () => {
-        const { response, body } = await requestPath("/api/cron/sync", {
-          method: "POST",
-          headers: {
-            ...agentHeaders,
-            authorization: `Bearer ${options.cronSecret}`,
-          },
-        });
-        const denied = isPublicCronDeniedResponse(response, body);
-        return {
-          ok: denied,
-          httpStatus: response.status,
-          detail: denied
-            ? `denied (HTTP ${response.status})`
-            : `SECURITY FAILURE: agent + Bearer reached cron (HTTP ${response.status})`,
-        };
-      });
-    }
   } else {
     checks.push({
-      name: "agent identity checks (/api/agent/* allowed, UI/actions/export/cron denied)",
+      name: "agent identity checks (/api/agent/* allowed, UI/actions/export denied)",
       identity: "agent",
       status: requireAll ? "fail" : "skip",
       detail: requireAll
@@ -579,7 +474,7 @@ export async function runAccessSmoke(
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Owner identity — allowed on UI, export, and `/api/agent/*`
+  // 3. Owner identity — allowed on UI, export, and `/api/agent/*`
   // ---------------------------------------------------------------------------
   const hasOwnerAuth =
     Boolean(options.ownerCookie?.trim()) ||
@@ -661,7 +556,7 @@ export async function runAccessSmoke(
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Alternate domains (`workers.dev`, preview URLs) — must be disabled
+  // 4. Alternate domains (`workers.dev`, preview URLs) — must be disabled
   // ---------------------------------------------------------------------------
   const alternateUrls = (options.alternateUrls ?? [])
     .map((u) => u.trim())
@@ -730,39 +625,6 @@ export async function runAccessSmoke(
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 6. Internal scheduled service binding call
-  // ---------------------------------------------------------------------------
-  if (options.internalAppFetcher) {
-    await record("internal service-binding POST /api/cron/sync succeeds", "internal-cron", async () => {
-      if (!options.cronSecret?.trim()) {
-        return { ok: false, detail: "CRON_SECRET is required for internal service-binding check" };
-      }
-      try {
-        await runScheduledSync(options.internalAppFetcher!, options.cronSecret);
-        return { ok: true, httpStatus: 200, detail: "internal scheduled sync completed cleanly" };
-      } catch (error) {
-        if (error instanceof ScheduledSyncError) {
-          return {
-            ok: false,
-            httpStatus: error.httpStatus,
-            detail: `scheduled sync ${error.status}: ${error.message}`,
-          };
-        }
-        throw error;
-      }
-    });
-  } else {
-    checks.push({
-      name: "internal service-binding POST /api/cron/sync succeeds",
-      identity: "internal-cron",
-      status: options.requireInternalCheck ? "fail" : "skip",
-      detail: options.requireInternalCheck
-        ? "internalAppFetcher is required when requireInternalCheck=true"
-        : "Skipped: Worker-to-Worker service binding cannot be invoked over public HTTPS; verify via private staging cron trigger",
-    });
-  }
-
   const counts = {
     pass: checks.filter((c) => c.status === "pass").length,
     fail: checks.filter((c) => c.status === "fail").length,
@@ -791,9 +653,9 @@ function parseCliArgs(argv: readonly string[]) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--url" && argv[i + 1]) {
-      url = argv[++i];
+      url = defined(argv[++i]);
     } else if (arg === "--alternate-url" && argv[i + 1]) {
-      alternateUrls.push(argv[++i]);
+      alternateUrls.push(defined(argv[++i]));
     } else if (arg === "--allow-local-http") {
       allowInsecureLocal = true;
     } else if (arg === "--allow-partial-identities") {
@@ -827,7 +689,6 @@ async function main() {
     agentClientId: process.env.CF_ACCESS_CLIENT_ID,
     agentClientSecret: process.env.CF_ACCESS_CLIENT_SECRET,
     ownerCookie: process.env.OWNER_ACCESS_COOKIE,
-    cronSecret: process.env.CRON_SECRET,
     alternateUrls: args.alternateUrls,
     requireAllIdentities: !args.allowPartialIdentities,
   });
@@ -855,7 +716,7 @@ async function main() {
 const isDirectEntry =
   typeof process !== "undefined" &&
   Boolean(process.argv[1]) &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+  import.meta.url === pathToFileURL(defined(process.argv[1])).href;
 
 if (isDirectEntry) {
   main().catch((error) => {

@@ -1,3 +1,5 @@
+import { maybe } from "@/lib/optional";
+
 /** Cloudflare D1 enforces a hard cap of 100 bound parameters per statement. */
 export const D1_MAX_BOUND_PARAMETERS = 100;
 
@@ -84,7 +86,7 @@ export async function execD1Batch(
 /** Sums `meta.changes` across the results returned by a D1 batch. */
 export function countBatchChanges(results: readonly D1Result[]): number {
   return results.reduce(
-    (total, result) => total + (result.meta?.changes ?? 0),
+    (total, result) => total + (maybe(result.meta)?.changes ?? 0),
     0,
   );
 }

@@ -4,6 +4,7 @@ import {
   type DividendLedgerEntry,
   planDividendImportEvents,
 } from "../dividends";
+import { defined } from "@/domain/required";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
@@ -92,7 +93,7 @@ describe("planDividendImportEvents core planning", () => {
       ],
       [dividend("2024-03-01", 1)],
     );
-    expect(reinvestments[0].quantity).toBeCloseTo(4 / 100);
+    expect(reinvestments[0]?.quantity).toBeCloseTo(4 / 100);
   });
 
   it("ignores trades made on the ex-date", () => {
@@ -104,7 +105,7 @@ describe("planDividendImportEvents core planning", () => {
       ],
       [dividend("2024-03-01")],
     );
-    expect(dividends[0].quantity).toBe(10);
+    expect(dividends[0]?.quantity).toBe(10);
   });
 
   it("skips dividends without shares or amount", () => {
@@ -156,7 +157,7 @@ describe("planDividendImportEvents core planning", () => {
       [dividend("2024-03-01", 1.5)],
       { nraTax: 0.15, findPrice },
     );
-    expect(dividends[0].quantity).toBe(150);
+    expect(dividends[0]?.quantity).toBe(150);
     expect(findPrice).toHaveBeenCalledWith(
       day("2024-02-16"),
       day("2024-03-09"),
@@ -287,7 +288,7 @@ describe("planDividendImportEvents", () => {
     expect(partialMatch.ambiguousDates).toEqual([]);
     expect(partialMatch.skipped).toBe(1);
     expect(partialMatch.events).toHaveLength(1);
-    expect(partialMatch.events[0].dividend.unitPrice).toBe(1.25);
+    expect(partialMatch.events[0]?.dividend.unitPrice).toBe(1.25);
   });
 
   it("clears duplicate-identity ambiguity once all equal same-day payouts are manually recorded", () => {
@@ -356,8 +357,8 @@ describe("planDividendImportEvents", () => {
     expect(partialRecovery.ambiguousDates).toEqual([]);
     expect(partialRecovery.skipped).toBe(1);
     expect(partialRecovery.events).toHaveLength(1);
-    expect(partialRecovery.events[0].eventKey).toBe(specKey);
-    expect(partialRecovery.events[0].reinvestment).not.toBeNull();
+    expect(partialRecovery.events[0]?.eventKey).toBe(specKey);
+    expect(defined(partialRecovery.events[0]).reinvestment).not.toBeNull();
 
     // User edited unitPrice on claimed row: claim key still matches so correction is preserved.
     const corrected = planDividendImportEvents({
@@ -550,12 +551,12 @@ describe("planDividendImportEvents", () => {
     expect(afterResolution.deferredDates).toEqual([]);
     expect(afterResolution.skippedHistoricalDates).toEqual([]);
     expect(afterResolution.events).toHaveLength(1);
-    expect(afterResolution.events[0].dividend).toMatchObject({
+    expect(afterResolution.events[0]?.dividend).toMatchObject({
       date: day("2024-09-01"),
       quantity: 120,
       unitPrice: 1,
     });
-    expect(afterResolution.events[0].reinvestment).toMatchObject({
+    expect(afterResolution.events[0]?.reinvestment).toMatchObject({
       date: day("2024-09-01"),
       quantity: 12,
       unitPrice: 10,
@@ -618,7 +619,7 @@ describe("planDividendImportEvents", () => {
       dividends: [dividend("2024-03-15", 0.25)],
     });
     expect(wrongAccountClaim.events).toHaveLength(1);
-    expect(wrongAccountClaim.events[0].dividend).toMatchObject({
+    expect(wrongAccountClaim.events[0]?.dividend).toMatchObject({
       date: day("2024-03-15"),
       unitPrice: 0.25,
     });
@@ -701,7 +702,7 @@ describe("planDividendImportEvents", () => {
     expect(exactIdRecovery.ambiguousDates).toEqual([]);
     expect(exactIdRecovery.skipped).toBe(1);
     expect(exactIdRecovery.events).toHaveLength(1);
-    expect(exactIdRecovery.events[0].eventKey).toContain("|id:div-spec");
+    expect(exactIdRecovery.events[0]?.eventKey).toContain("|id:div-spec");
 
     // 5. Conflicting explicit provider eventIds on the same ex-date are flagged ambiguous instead of guessing.
     const conflictingIds = planDividendImportEvents({
@@ -779,12 +780,12 @@ describe("planDividendImportEvents", () => {
     expect(fullPayDate.ambiguousDates).toEqual([]);
     expect(fullPayDate.deferredDates).toEqual([]);
     expect(fullPayDate.events).toHaveLength(1);
-    expect(fullPayDate.events[0].dividend).toMatchObject({
+    expect(fullPayDate.events[0]?.dividend).toMatchObject({
       date: day("2024-09-01"),
       quantity: 120,
       unitPrice: 1,
     });
-    expect(fullPayDate.events[0].reinvestment).toMatchObject({
+    expect(fullPayDate.events[0]?.reinvestment).toMatchObject({
       date: day("2024-09-01"),
       quantity: 12,
       unitPrice: 10,
@@ -806,12 +807,12 @@ describe("planDividendImportEvents", () => {
       expect(combinedLegacy.ambiguousDates).toEqual([]);
       expect(combinedLegacy.deferredDates).toEqual([]);
       expect(combinedLegacy.events).toHaveLength(1);
-      expect(combinedLegacy.events[0].dividend).toMatchObject({
+      expect(combinedLegacy.events[0]?.dividend).toMatchObject({
         date: day("2024-09-01"),
         quantity: 120,
         unitPrice: 1,
       });
-      expect(combinedLegacy.events[0].reinvestment).toMatchObject({
+      expect(combinedLegacy.events[0]?.reinvestment).toMatchObject({
         date: day("2024-09-01"),
         quantity: 12,
         unitPrice: 10,
@@ -878,7 +879,7 @@ describe("planDividendImportEvents", () => {
     expect(distinctCombined.ambiguousDates).toEqual([]);
     expect(distinctCombined.deferredDates).toEqual([]);
     expect(distinctCombined.events).toHaveLength(1);
-    expect(distinctCombined.events[0].dividend).toMatchObject({
+    expect(distinctCombined.events[0]?.dividend).toMatchObject({
       date: day("2024-09-01"),
       quantity: 117.5,
       unitPrice: 1,

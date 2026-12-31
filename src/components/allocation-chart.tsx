@@ -49,14 +49,6 @@ export function AllocationChart({
     maximumFractionDigits: 0,
   })
 
-
-  const chartConfig: ChartConfig = Object.fromEntries(
-    grouped.map((item, i) => [
-      item.symbol,
-      { label: item.symbol, color: COLORS[i % COLORS.length] },
-    ]),
-  )
-
   if (grouped.length === 0) {
     return (
       <Card>
@@ -91,78 +83,109 @@ export function AllocationChart({
         />
       </CardHeader>
       <CardContent>
-        <ChartContainer
-          config={chartConfig}
-          className="mx-auto aspect-square max-h-44"
-        >
-          <PieChart>
-            <ChartTooltip
-              content={
-                <ChartTooltipContent
-                  hideLabel
-                  formatter={(value, name) => (
-                    <span className="flex items-center gap-2">
-                      <span className="font-mono font-semibold">{name}</span>
-                      <span>{fmt.format(value as number)}</span>
-                    </span>
-                  )}
-                />
-              }
-            />
-            <Pie
-              data={grouped}
-              dataKey="value"
-              nameKey="symbol"
-              innerRadius="56%"
-              strokeWidth={2}
-            >
-              {grouped.map((_, i) => (
-                <Cell key={i} fill={COLORS[i % COLORS.length]} />
-              ))}
-            </Pie>
-          </PieChart>
-        </ChartContainer>
+        <AllocationPie items={grouped} format={fmt.format} />
 
-        <div className="mt-4 max-h-34 space-y-2 overflow-y-auto">
-          {grouped.map((item, i) => (
-            <div
-              key={item.symbol}
-              className="flex items-center justify-between gap-2 text-sm"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: COLORS[i % COLORS.length] }}
-                />
-                <Link
-                  href={
-                    item.instrumentType === "BOND"
-                      ? "/holdings"
-                      : `/symbol/${item.symbol}`
-                  }
-                  className="font-semibold hover:underline"
-                >
-                  {item.instrumentType === "BOND" ? item.name : item.symbol}
-                </Link>
-                {item.instrumentType === "EQUITY" && item.name && (
-                  <span className="truncate text-muted-foreground">
-                    {item.name}
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-3 text-right">
-                <span className="text-muted-foreground">
-                  {item.pct.toFixed(1)}%
-                </span>
-                <span className="w-20 font-medium tabular-nums">
-                  {fmt.format(item.value)}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
+        <AllocationLegend items={grouped} format={fmt.format} />
       </CardContent>
     </Card>
+  )
+}
+
+function AllocationPie({
+  items,
+  format,
+}: {
+  items: AllocationItem[]
+  format: (value: number) => string
+}) {
+  const chartConfig: ChartConfig = Object.fromEntries(
+    items.map((item, i) => [
+      item.symbol,
+      { label: item.symbol, color: COLORS[i % COLORS.length] },
+    ]),
+  )
+
+  return (
+    <ChartContainer
+      config={chartConfig}
+      className="mx-auto aspect-square max-h-44"
+    >
+      <PieChart>
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              hideLabel
+              formatter={(value, name) => (
+                <span className="flex items-center gap-2">
+                  <span className="font-mono font-semibold">{name}</span>
+                  <span>{format(value as number)}</span>
+                </span>
+              )}
+            />
+          }
+        />
+        <Pie
+          data={items}
+          dataKey="value"
+          nameKey="symbol"
+          innerRadius="56%"
+          strokeWidth={2}
+        >
+          {items.map((_, i) => (
+            <Cell key={i} fill={COLORS[i % COLORS.length]} />
+          ))}
+        </Pie>
+      </PieChart>
+    </ChartContainer>
+  )
+}
+
+function AllocationLegend({
+  items,
+  format,
+}: {
+  items: AllocationItem[]
+  format: (value: number) => string
+}) {
+  return (
+    <div className="mt-4 max-h-34 space-y-2 overflow-y-auto">
+      {items.map((item, i) => (
+        <div
+          key={item.symbol}
+          className="flex items-center justify-between gap-2 text-sm"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="size-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: COLORS[i % COLORS.length] }}
+            />
+            <Link
+              href={
+                item.instrumentType === "BOND"
+                  ? "/holdings"
+                  : `/symbol/${item.symbol}`
+              }
+              className="font-semibold hover:underline"
+            >
+              {item.instrumentType === "BOND" ? item.name : item.symbol}
+            </Link>
+            {item.instrumentType === "EQUITY" && item.name && (
+              <span className="truncate text-muted-foreground">
+                {item.name}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-3 text-right">
+            <span className="text-muted-foreground">
+              {item.pct.toFixed(1)}%
+            </span>
+            <span className="w-20 font-medium tabular-nums">
+              {format(item.value)}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 

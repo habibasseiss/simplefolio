@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { fetchTesouroBonds } from "@/integrations/tesouro/client";
+import { findTesouroBonds, findTesouroLatestDate } from "@/data/tesouro";
+import { getTesouroFreshness } from "@/integrations/tesouro/freshness";
 
 function toAsciiHeaderValue(value: string): string {
   return value
@@ -10,78 +11,69 @@ function toAsciiHeaderValue(value: string): string {
     .trim();
 }
 
+function unavailable() {
+  return NextResponse.json(
+    { error: "Failed to fetch bond quotes" },
+    {
+      status: 502,
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Tesouro-Status": "unavailable",
+      },
+    },
+  );
+}
+
 /**
  * GET /api/tesouro/bonds
  *
- * Returns a list of currently available Tesouro Direto bond quotes.
- * Used by the TesouroBondCombobox for autocomplete / pre-population of the
- * unit price field.
+ * Returns the bonds on sale, from the quotes the last sync stored. Used by the
+ * TesouroBondCombobox for autocomplete and to pre-fill the unit price.
  *
  * Query parameters:
  *   q      — optional title filter (case-insensitive partial match)
- *   type   — "compra" | "venda" (default: "compra")
  *
  * Freshness headers:
- *   X-Tesouro-Status        — "current" | "partial" | "stale" | "unavailable"
+ *   X-Tesouro-Status        — "current" | "stale" | "unavailable"
  *   X-Tesouro-Latest-Date   — latest source quote date (YYYY-MM-DD)
  *   X-Tesouro-Stale-Reason  — explanation when X-Tesouro-Status is "stale"
- *   X-Tesouro-Warning       — ASCII-safe warning for stale or partial releases
- *   X-Tesouro-Missing-Count — number of expected unmatured bonds missing latest quotes
+ *   X-Tesouro-Warning       — the same, for stale quotes
  */
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const q = searchParams.get("q")?.trim();
-  const type = searchParams.get("type") === "venda" ? "venda" : "compra";
+  const q = new URL(request.url).searchParams.get("q")?.trim();
 
   try {
-    const { data: bonds, meta } = await fetchTesouroBonds({
-      title: q || undefined,
-      type,
-      limit: 50,
-    });
+    const [bonds, latestDate] = await Promise.all([
+      findTesouroBonds({ title: q || undefined }),
+      findTesouroLatestDate(),
+    ]);
+    const freshness = getTesouroFreshness(latestDate);
+    if (freshness.status === "unavailable") return unavailable();
 
-    // Preserve simplified array shape for the UI
-    const result = bonds.map((b) => ({
-      id: b.id,
-      title: b.type,
-      maturityDate: b.maturityDate,
-      baseDate: b.baseDate,
-      puCompra: b.puCompra,
-      taxaCompra: b.taxaCompra,
-    }));
-
-    const status =
-      meta.status ??
-      (meta.stale ? "stale" : meta.incomplete ? "partial" : "current");
     const headers: Record<string, string> = {
       "Cache-Control": "no-store",
-      "X-Tesouro-Status": status,
-      "X-Tesouro-Latest-Date": meta.fileDate,
+      "X-Tesouro-Status": freshness.status,
+      "X-Tesouro-Latest-Date": freshness.latestDate,
     };
-    if (meta.stale && meta.staleReason) {
-      headers["X-Tesouro-Stale-Reason"] = toAsciiHeaderValue(meta.staleReason);
-    }
-    const warning =
-      meta.warning ?? (meta.stale ? meta.staleReason : undefined);
-    if (warning) {
-      headers["X-Tesouro-Warning"] = toAsciiHeaderValue(warning);
-    }
-    if (meta.missingCurrentCount && meta.missingCurrentCount > 0) {
-      headers["X-Tesouro-Missing-Count"] = String(meta.missingCurrentCount);
+    if (freshness.status === "stale") {
+      const reason = toAsciiHeaderValue(freshness.reason);
+      headers["X-Tesouro-Stale-Reason"] = reason;
+      headers["X-Tesouro-Warning"] = reason;
     }
 
-    return NextResponse.json(result, { headers });
+    return NextResponse.json(
+      bonds.map((b) => ({
+        id: b.id,
+        title: b.title,
+        maturityDate: b.maturityDate,
+        baseDate: b.baseDate,
+        puCompra: b.puCompra,
+        taxaCompra: b.taxaCompra,
+      })),
+      { headers },
+    );
   } catch (err) {
     console.error("[GET /api/tesouro/bonds] Error:", err);
-    return NextResponse.json(
-      { error: "Failed to fetch bond quotes" },
-      {
-        status: 502,
-        headers: {
-          "Cache-Control": "no-store",
-          "X-Tesouro-Status": "unavailable",
-        },
-      },
-    );
+    return unavailable();
   }
 }

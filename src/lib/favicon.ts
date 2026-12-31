@@ -1,9 +1,6 @@
 /**
- * Favicon service — fetches a brand icon for a given website URL.
- *
- * Tries three providers in order and returns the first URL whose image
- * actually loads (HTTP 2xx + Content-Type image/*).  Returns `null` when
- * all providers fail.
+ * Favicon service — candidate brand icon URLs for a given website, one per
+ * provider, in the order they should be tried.
  */
 
 const PROVIDERS = [
@@ -26,42 +23,6 @@ function extractDomain(website: string): string {
     // Already a bare domain or invalid — use as-is.
     return website.replace(/^https?:\/\//, "").replace(/\/$/, "");
   }
-}
-
-/**
- * Returns `true` when `url` resolves to an image response.
- */
-async function isImageReachable(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: "HEAD", cache: "no-store" });
-    if (!res.ok) return false;
-    const ct = res.headers.get("content-type") ?? "";
-    return ct.startsWith("image/");
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Given a bank / broker website URL, returns the first favicon URL that
- * responds successfully, or `null` if none of the providers work.
- *
- * Providers tried in order:
- *  1. Google S2 Favicons (128 px)
- *  2. icon.horse
- *  3. DuckDuckGo icons
- */
-export async function fetchFaviconUrl(website: string): Promise<string | null> {
-  const domain = extractDomain(website);
-
-  for (const buildUrl of PROVIDERS) {
-    const url = buildUrl(domain);
-    if (await isImageReachable(url)) {
-      return url;
-    }
-  }
-
-  return null;
 }
 
 /**

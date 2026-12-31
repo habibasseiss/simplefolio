@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { TRANSACTION_TYPES } from "@/domain/transaction/transaction.types";
 import * as displayCurrencies from "@/lib/display-currencies";
+import { defined } from "@/domain/required";
 
 const account = z.string().min(1, "Must not be empty").optional();
 const isoDate = z.iso.date("Must be a valid date (YYYY-MM-DD)").optional();
@@ -91,6 +92,6 @@ export function parseAgentQuery<S extends z.ZodType>(
   const result = schema.safeParse(Object.fromEntries(params));
   if (result.success) return { data: result.data };
 
-  const [{ path, message }] = result.error.issues;
+  const { path, message } = defined(result.error.issues[0], "a Zod issue");
   return { error: path.length > 0 ? `${String(path[0])}: ${message}` : message };
 }

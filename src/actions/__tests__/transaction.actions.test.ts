@@ -20,6 +20,7 @@ import {
   deleteTransactionAction,
   updateTransactionAction,
 } from "../transaction.actions";
+import { defined } from "@/domain/required";
 
 vi.mock("@/data/accounts");
 vi.mock("@/data/symbols");
@@ -79,7 +80,7 @@ function form(fields: Record<string, string>) {
 }
 
 /** The data argument of the last stored update. */
-const updatedData = () => vi.mocked(updateTransaction).mock.lastCall![1];
+const updatedData = () => defined(vi.mocked(updateTransaction).mock.lastCall)[1];
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -99,7 +100,7 @@ beforeEach(() => {
 describe("createTransactionAction", () => {
   it("saves the transaction and its FX snapshot in one write", async () => {
     await expect(
-      createTransactionAction("acc-1", {}, form(equityFields)),
+      createTransactionAction("acc-1", { ok: true }, form(equityFields)),
     ).rejects.toThrow("redirect:/accounts/acc-1");
 
     expect(getPtaxSnapshot).toHaveBeenCalledWith("USD", stored.date);
@@ -128,7 +129,7 @@ describe("createTransactionAction", () => {
     await expect(
       createTransactionAction(
         "acc-1",
-        {},
+        { ok: true },
         form({ ...equityFields, accountId: "acc-2" }),
       ),
     ).rejects.toThrow("redirect:/accounts/acc-2");
@@ -138,25 +139,28 @@ describe("createTransactionAction", () => {
     vi.stubEnv("NRA_TAX", "0.3");
     const dividend = { ...equityFields, type: "DIVIDEND" };
     const submit = (fields: Record<string, string>) =>
-      createTransactionAction("acc-1", {}, form(fields)).catch(() => {});
+      createTransactionAction("acc-1", { ok: true }, form(fields)).catch(() => {});
 
     await submit({ ...dividend, applyNraTax: "0.3" });
     await submit(dividend);
 
     expect(
-      vi.mocked(createTransactions).mock.calls.map(([[row]]) => row.nraTax),
+      vi.mocked(createTransactions).mock.calls.map(([[row]]) => row?.nraTax),
     ).toEqual([0.3, null]);
   });
 
   it("returns field errors without saving", async () => {
-    const result = await createTransactionAction("acc-1", {}, form({}));
-    expect(result.fieldErrors?.symbol).toBeDefined();
+    const result = await createTransactionAction("acc-1", { ok: true }, form({}));
+    expect(result).toMatchObject({
+      ok: false,
+      fieldErrors: { symbol: expect.anything() },
+    });
     expect(createTransactions).not.toHaveBeenCalled();
   });
 
   it("throws for an account of someone else", async () => {
     await expect(
-      createTransactionAction("acc-other", {}, form(equityFields)),
+      createTransactionAction("acc-other", { ok: true }, form(equityFields)),
     ).rejects.toThrow("Account not found");
     expect(createTransactions).not.toHaveBeenCalled();
   });
@@ -167,7 +171,7 @@ describe("updateTransactionAction", () => {
     await expect(
       updateTransactionAction(
         "tx-1",
-        {},
+        { ok: true },
         form({
           ...equityFields,
           accountId: "acc-2",
@@ -200,7 +204,7 @@ describe("updateTransactionAction", () => {
     await expect(
       updateTransactionAction(
         "tx-1",
-        {},
+        { ok: true },
         form({ ...equityFields, accountId: "acc-2" }),
       ),
     ).rejects.toThrow("redirect:");
@@ -215,7 +219,7 @@ describe("updateTransactionAction", () => {
     await expect(
       updateTransactionAction(
         "tx-1",
-        {},
+        { ok: true },
         form({ ...equityFields, accountId: "acc-brl" }),
       ),
     ).rejects.toThrow("redirect:");
@@ -226,7 +230,8 @@ describe("updateTransactionAction", () => {
 
   it("returns an error when the transaction is not found", async () => {
     vi.mocked(findTransactionById).mockResolvedValue(null);
-    expect(await updateTransactionAction("missing", {}, form({}))).toEqual({
+    expect(await updateTransactionAction("missing", { ok: true }, form({}))).toEqual({
+      ok: false,
       error: "Transaction not found",
     });
     expect(updateTransaction).not.toHaveBeenCalled();
@@ -239,7 +244,7 @@ describe("Tesouro transaction actions", () => {
     await expect(
       createTesouroTransactionAction(
         "acc-brl",
-        {},
+        { ok: true },
         form({ ...bondFields, purchaseRate: "" }),
       ),
     ).rejects.toThrow("redirect:/accounts/acc-brl");
@@ -265,14 +270,14 @@ describe("Tesouro transaction actions", () => {
 
   it("does not reset fields that an update omits", async () => {
     await expect(
-      updateTesouroTransactionAction("tx-1", {}, form({ quantity: "2" })),
+      updateTesouroTransactionAction("tx-1", { ok: true }, form({ quantity: "2" })),
     ).rejects.toThrow("redirect:");
     expect(updatedData()).toEqual({ quantity: 2, accountId: "acc-1" });
   });
 
   it("stores the contracted rate as a number", async () => {
     await expect(
-      updateTesouroTransactionAction("tx-1", {}, form({ purchaseRate: "6.12" })),
+      updateTesouroTransactionAction("tx-1", { ok: true }, form({ purchaseRate: "6.12" })),
     ).rejects.toThrow("redirect:");
     expect(updatedData()).toHaveProperty("purchaseRate", 6.12);
   });
@@ -290,6 +295,7 @@ describe("deleteTransactionAction", () => {
   it("returns an error when the transaction is not found", async () => {
     vi.mocked(findTransactionById).mockResolvedValue(null);
     expect(await deleteTransactionAction("missing")).toEqual({
+      ok: false,
       error: "Transaction not found",
     });
     expect(deleteTransaction).not.toHaveBeenCalled();

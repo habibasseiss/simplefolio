@@ -4,12 +4,11 @@ import { notFound } from "next/navigation"
 import { Suspense } from "react"
 
 import { AccountTypeFilter } from "@/components/account-type-filter"
-import { EmptyState } from "@/components/empty-state"
 import { SetActions, SetHeader } from "@/components/header-context"
 import { Page } from "@/components/page"
 import { PortfolioValueChart } from "@/components/portfolio-value-chart"
 import { PortfolioWarnings } from "@/components/portfolio-warnings"
-import { TransactionTable } from "@/components/transaction-table"
+import { TransactionList } from "@/components/transaction-list"
 import { Button } from "@/components/ui/button"
 import { findAccountById } from "@/data/accounts"
 import { getCurrentUserId } from "@/data/user"
@@ -67,12 +66,7 @@ export default async function AccountDetailPage({
         <Suspense>
           <AccountTypeFilter activeTypes={types} activeCategory={categories} />
         </Suspense>
-        <Button asChild>
-          <Link href={addHref}>
-            <PlusIcon className="size-4" />
-            Add Transaction
-          </Link>
-        </Button>
+        <AddTransactionButton href={addHref} />
       </SetActions>
       <PortfolioWarnings warnings={portfolio.warnings} />
 
@@ -84,30 +78,29 @@ export default async function AccountDetailPage({
         />
       )}
 
-      {transactions.length === 0 ? (
-        <EmptyState
-          icon={DollarSignIcon}
-          title="No transactions yet"
-          description="Add your first transaction to this account."
-          action={
-            <Button asChild size="sm">
-              <Link href={addHref}>
-                <PlusIcon className="size-4" />
-                Add Transaction
-              </Link>
-            </Button>
-          }
-        />
-      ) : (
-        <div className="rounded-lg border">
-          <TransactionTable
-            transactions={transactions}
-            showSymbol
-            showDetails
-            showEdit
-          />
-        </div>
-      )}
+      <TransactionList
+        transactions={transactions}
+        showSymbol
+        showDetails
+        showEdit
+        empty={{
+          icon: DollarSignIcon,
+          title: "No transactions yet",
+          description: "Add your first transaction to this account.",
+          action: <AddTransactionButton href={addHref} size="sm" />,
+        }}
+      />
     </Page>
+  )
+}
+
+function AddTransactionButton({ href, size }: { href: string; size?: "sm" }) {
+  return (
+    <Button asChild size={size}>
+      <Link href={href}>
+        <PlusIcon className="size-4" />
+        Add Transaction
+      </Link>
+    </Button>
   )
 }

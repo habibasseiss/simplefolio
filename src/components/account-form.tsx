@@ -4,7 +4,7 @@ import type { ActionResult } from "@/actions/types"
 import { FormError, FormField, NativeSelect } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useActionState } from "react"
+import { useFormAction } from "@/hooks/use-form-action"
 import { DeleteAccountButton } from './delete-account-button'
 
 const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "BRL"]
@@ -22,29 +22,28 @@ interface AccountFormProps {
 
 export function AccountForm({
   action,
-  defaultValues,
+  defaultValues = {},
   submitLabel = "Save",
 }: AccountFormProps) {
-  const [state, formAction, isPending] = useActionState(action, {})
-  const errors = state.fieldErrors
+  const { formAction, isPending, errors, formError } = useFormAction(action)
 
   return (
     <form action={formAction} className="flex flex-col gap-6 max-w-md">
-      <FormField id="name" label="Account Name" errors={errors?.name}>
+      <FormField id="name" label="Account Name" errors={errors.name}>
         <Input
           id="name"
           name="name"
           placeholder="e.g. Brokerage Account"
-          defaultValue={defaultValues?.name}
+          defaultValue={defaultValues.name}
           required
         />
       </FormField>
 
-      <FormField id="currency" label="Currency" errors={errors?.currency}>
+      <FormField id="currency" label="Currency" errors={errors.currency}>
         <NativeSelect
           id="currency"
           name="currency"
-          defaultValue={defaultValues?.currency ?? "USD"}
+          defaultValue={defaultValues.currency ?? "USD"}
           className="w-full"
         >
           {CURRENCIES.map((c) => (
@@ -55,20 +54,20 @@ export function AccountForm({
         </NativeSelect>
       </FormField>
 
-      <FormField id="website" label="Website" errors={errors?.website}>
+      <FormField id="website" label="Website" errors={errors.website}>
         <Input
           id="website"
           name="website"
           type="url"
           placeholder="e.g. https://www.chase.com"
-          defaultValue={defaultValues?.website ?? ""}
+          defaultValue={defaultValues.website ?? ""}
         />
       </FormField>
 
-      <FormError message={state.error} />
+      <FormError message={formError} />
 
       <div className="flex-1 flex items-center gap-2">
-        {defaultValues?.id && (
+        {defaultValues.id && (
           <DeleteAccountButton accountId={defaultValues.id} />
         )}
 

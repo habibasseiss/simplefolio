@@ -1,23 +1,11 @@
-import { type NextRequest, NextResponse } from "next/server";
-import { isCronPath, validateInternalCronRequest } from "@/lib/cron-ingress";
+import { NextResponse } from "next/server";
 import { applyPersonalizedSecurityHeaders } from "@/lib/security-headers";
 
 /**
- * Next.js 16 Proxy boundary enforcing:
- * 1. Public-ingress denial for `/api/cron/*` (only private service-binding
- *    requests pass; public requests are denied with 403 even with a valid Bearer).
- * 2. No-shared-caching and security headers on every personalized response.
+ * Next.js 16 Proxy: no shared caching, and security headers, on every
+ * personalized response.
  */
-export function proxy(request: NextRequest): NextResponse {
-  if (isCronPath(request.nextUrl.pathname)) {
-    const ingress = validateInternalCronRequest(request);
-    if (!ingress.ok) {
-      return applyPersonalizedSecurityHeaders(
-        NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-      );
-    }
-  }
-
+export function proxy(): NextResponse {
   return applyPersonalizedSecurityHeaders(NextResponse.next());
 }
 

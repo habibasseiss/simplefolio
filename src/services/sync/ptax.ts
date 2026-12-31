@@ -18,7 +18,7 @@ import {
 import { PTAX_LOOKBACK_DAYS, PtaxFetchError } from "@/domain/transaction/ptax";
 import { fetchPtaxRates } from "@/integrations/ptax";
 import { mapWithConcurrency } from "@/lib/concurrency";
-import { buildSafeSyncErrorLog, sanitizeErrorDetail } from "./report";
+import { formatSyncError, logSyncError } from "./report";
 
 const MAX_PARALLEL_UPDATES = 4;
 
@@ -51,13 +51,8 @@ export async function syncPtaxRates(userId: string): Promise<PtaxSyncResult> {
       // Reported only after what did arrive is stored.
       if (failure) throw failure;
     } catch (error) {
-      console.error(
-        "[ptax]",
-        JSON.stringify(
-          buildSafeSyncErrorLog("sync.ptax.fetch_failed", error, { currency }),
-        ),
-      );
-      result.errors.push(`${currency}: ${sanitizeErrorDetail(error)}`);
+      logSyncError("sync.ptax.fetch_failed", error, { currency });
+      result.errors.push(`${currency}: ${formatSyncError(error)}`);
     }
   }
   return result;
@@ -111,16 +106,12 @@ export async function getPtaxSnapshot(
 
     const { rates, failure } = await fetchRatesFor(currency, [date]);
     if (failure) throw failure;
-    if (rates.length === 0) return null;
+    const [rate] = rates;
+    if (!rate) return null;
     await savePtaxRates(rates);
-    return toSnapshot(currency, rates[0]);
+    return toSnapshot(currency, rate);
   } catch (error) {
-    console.error(
-      "[ptax]",
-      JSON.stringify(
-        buildSafeSyncErrorLog("ptax.snapshot.failed", error, { currency }),
-      ),
-    );
+    logSyncError("ptax.snapshot.failed", error, { currency });
     return null;
   }
 }

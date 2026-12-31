@@ -1,4 +1,5 @@
 import type { Holding } from "@/domain/portfolio/holdings"
+import { defined } from "@/domain/required";
 
 export type FireHolding = Pick<Holding, "symbol" | "name" | "instrumentType"> & {
   value: number
@@ -34,39 +35,52 @@ export function isExposure(value: unknown): value is Exposure {
   return typeof value === "string" && Object.hasOwn(exposures, value)
 }
 
+interface ExposureRule {
+  exposure: Exposure
+  symbol?: RegExp
+  name: RegExp
+}
+
+/** Checked in order; the first rule that matches the ticker or the name wins. */
+const RULES: ExposureRule[] = [
+  {
+    exposure: "cash",
+    symbol: /^(SGOV|BIL|USFR|TFLO|SHV)$/,
+    name: /money market|0-3 month treasury/i,
+  },
+  {
+    exposure: "crypto",
+    symbol: /^(IBIT|FBTC|GBTC|ETHE|ETHA|BITO|[A-Z0-9]+-(USD|BRL))$/,
+    name: /\b(bitcoin|ether|ethereum)\b/i,
+  },
+  {
+    exposure: "bonds",
+    symbol:
+      /^(BND|BNDX|AGG|IEF|TLT|TIP|VGIT|VGLT|VCSH|LQD|HYG|SHY|VTIP|IMAB11\.SA|B5P211\.SA)$/,
+    name: /\b(bonds?|treasur(y|ies)|fixed income|renda fixa)\b/i,
+  },
+  {
+    exposure: "property",
+    symbol: /^(VNQ|VNQI|SCHH|IYR|XLRE)$/,
+    name: /\b(REITs?|FII|real estate|imobili[áa]rio)\b/i,
+  },
+  {
+    exposure: "commodities",
+    symbol: /^(GLD|IAU|SLV|GLDM|DBC|PDBC|GOLD11\.SA)$/,
+    name: /\b(commodit(y|ies)|gold trust|physical (gold|silver))\b/i,
+  },
+  {
+    exposure: "other",
+    name: /\b(multi.asset|balanced|target (date|retirement)|allocation|leveraged|inverse)\b/i,
+  },
+]
+
 export function classifyExposure(holding: FireHolding): Exposure {
+  if (holding.instrumentType === "BOND") return "bonds"
   const symbol = holding.symbol.toUpperCase()
   const name = holding.name ?? ""
-  if (holding.instrumentType === "BOND") return "bonds"
-  if (/^(SGOV|BIL|USFR|TFLO|SHV)$/.test(symbol) || /money market|0-3 month treasury/i.test(name))
-    return "cash"
-  if (
-    /^(IBIT|FBTC|GBTC|ETHE|ETHA|BITO|[A-Z0-9]+-(USD|BRL))$/.test(symbol) ||
-    /\b(bitcoin|ether|ethereum)\b/i.test(name)
-  )
-    return "crypto"
-  if (
-    /^(BND|BNDX|AGG|IEF|TLT|TIP|VGIT|VGLT|VCSH|LQD|HYG|SHY|VTIP|IMAB11\.SA|B5P211\.SA)$/.test(
-      symbol,
-    ) ||
-    /\b(bonds?|treasur(y|ies)|fixed income|renda fixa)\b/i.test(name)
-  )
-    return "bonds"
-  if (
-    /^(VNQ|VNQI|SCHH|IYR|XLRE)$/.test(symbol) ||
-    /\b(REITs?|FII|real estate|imobili[áa]rio)\b/i.test(name)
-  )
-    return "property"
-  if (
-    /^(GLD|IAU|SLV|GLDM|DBC|PDBC|GOLD11\.SA)$/.test(symbol) ||
-    /\b(commodit(y|ies)|gold trust|physical (gold|silver))\b/i.test(name)
-  )
-    return "commodities"
-  if (
-    /\b(multi.asset|balanced|target (date|retirement)|allocation|leveraged|inverse)\b/i.test(name)
-  )
-    return "other"
-  return holding.instrumentType === "EQUITY" ? "stocks" : "other"
+  const rule = RULES.find((r) => r.symbol?.test(symbol) || r.name.test(name))
+  return rule?.exposure ?? "stocks"
 }
 
 export function summarizeExposure(holdings: FireHolding[], overrides: ExposureOverrides) {
@@ -86,7 +100,7 @@ export function summarizeExposure(holdings: FireHolding[], overrides: ExposureOv
   })).sort((a, b) => b.value - a.value)
   const volatilityPct =
     total > 0 && !totals.has("other")
-      ? buckets.reduce((sum, { key, pct }) => sum + (pct / 100) * exposures[key].volatility!, 0)
+      ? buckets.reduce((sum, { key, pct }) => sum + (pct / 100) * defined(exposures[key].volatility), 0)
       : null
   return { buckets, volatilityPct }
 }

@@ -81,7 +81,7 @@ in `node_modules`. Don't rely on memory for Next.js 16, Drizzle or Wrangler.
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Development server |
-| `npm run typecheck`, `npm run lint`, `npm test` | Run all three before finishing |
+| `npm run typecheck`, `npm run lint`, `npm run knip`, `npm test` | Run all four before finishing |
 | `npx vitest run src/domain` | One group of tests |
 | `npm run test:d1`, `npm run test:workerd` | Database and Worker runtime tests |
 | `npx drizzle-kit generate --name <name>` | Create a migration after a schema change |

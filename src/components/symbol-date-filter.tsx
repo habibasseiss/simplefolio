@@ -1,16 +1,12 @@
 "use client"
 
+import { FilterPopover } from "@/components/filter-popover"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+import { useUrlFilters } from "@/hooks/use-url-filters"
 import { CalendarIcon, XIcon } from "lucide-react"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useCallback, useRef } from "react"
+import { type Ref, useCallback, useRef } from "react"
 
 export function SymbolDateFilter({
   from,
@@ -19,134 +15,112 @@ export function SymbolDateFilter({
   from?: string
   to?: string
 }) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const setFilters = useUrlFilters()
   const fromRef = useRef<HTMLInputElement>(null)
   const toRef = useRef<HTMLInputElement>(null)
 
   const applyRange = useCallback(
-    (newFrom: string, newTo: string) => {
-      const params = new URLSearchParams(searchParams.toString())
-      if (newFrom) params.set("from", newFrom)
-      else params.delete("from")
-      if (newTo) params.set("to", newTo)
-      else params.delete("to")
-      router.replace(`${pathname}?${params.toString()}`)
-    },
-    [router, pathname, searchParams],
+    (newFrom: string, newTo: string) =>
+      setFilters({ from: newFrom || null, to: newTo || null }),
+    [setFilters],
   )
 
-  const handleFromChange = useCallback(
-    (value: string) => applyRange(value, toRef.current?.value ?? to ?? ""),
-    [applyRange, to],
-  )
+  /** Unlike the inputs' own changes, also writes the new dates into them. */
+  function setRange(newFrom: string, newTo: string) {
+    if (fromRef.current) fromRef.current.value = newFrom
+    if (toRef.current) toRef.current.value = newTo
+    applyRange(newFrom, newTo)
+  }
 
-  const handleToChange = useCallback(
-    (value: string) => applyRange(fromRef.current?.value ?? from ?? "", value),
-    [applyRange, from],
-  )
-
-  const setThisYear = useCallback(() => {
-    const year = new Date().getFullYear()
-    const f = `${year}-01-01`
-    const t = `${year}-12-31`
-    if (fromRef.current) fromRef.current.value = f
-    if (toRef.current) toRef.current.value = t
-    applyRange(f, t)
-  }, [applyRange])
-
-  const setLastYear = useCallback(() => {
-    const year = new Date().getFullYear() - 1
-    const f = `${year}-01-01`
-    const t = `${year}-12-31`
-    if (fromRef.current) fromRef.current.value = f
-    if (toRef.current) toRef.current.value = t
-    applyRange(f, t)
-  }, [applyRange])
-
-  const clearFilters = useCallback(() => {
-    if (fromRef.current) fromRef.current.value = ""
-    if (toRef.current) toRef.current.value = ""
-    applyRange("", "")
-  }, [applyRange])
+  function setYear(yearsAgo: number) {
+    const year = new Date().getFullYear() - yearsAgo
+    setRange(`${year}-01-01`, `${year}-12-31`)
+  }
 
   const hasFilters = !!from || !!to
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <FilterPopover
+      active={hasFilters}
+      label="Filter by date"
+      icon={<CalendarIcon />}
+      contentClassName="w-72"
+    >
+      <div className="flex gap-2">
+        <YearButton onClick={() => setYear(0)}>This year</YearButton>
+        <YearButton onClick={() => setYear(1)}>Last year</YearButton>
+      </div>
+      <div className="flex flex-col gap-2">
+        <DateInput
+          ref={fromRef}
+          id="filter-from"
+          label="From"
+          defaultValue={from}
+          onChange={(value) => applyRange(value, toRef.current?.value ?? to ?? "")}
+        />
+        <DateInput
+          ref={toRef}
+          id="filter-to"
+          label="To"
+          defaultValue={to}
+          onChange={(value) => applyRange(fromRef.current?.value ?? from ?? "", value)}
+        />
+      </div>
+      {hasFilters && (
         <Button
-          variant={hasFilters ? "secondary" : "outline"}
-          size="icon"
-          className="relative"
-          aria-label="Filter by date"
+          variant="ghost"
+          size="sm"
+          className="w-full text-muted-foreground"
+          onClick={() => setRange("", "")}
         >
-          <CalendarIcon />
-          {hasFilters && (
-            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" />
-          )}
+          <XIcon className="size-3.5" />
+          Clear filter
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72">
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 text-xs"
-            onClick={setThisYear}
-          >
-            This year
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 text-xs"
-            onClick={setLastYear}
-          >
-            Last year
-          </Button>
-        </div>
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="filter-from" className="text-xs text-muted-foreground">
-              From
-            </Label>
-            <Input
-              ref={fromRef}
-              id="filter-from"
-              type="date"
-              className="h-8 text-sm"
-              defaultValue={from ?? ""}
-              onChange={(e) => handleFromChange(e.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="filter-to" className="text-xs text-muted-foreground">
-              To
-            </Label>
-            <Input
-              ref={toRef}
-              id="filter-to"
-              type="date"
-              className="h-8 text-sm"
-              defaultValue={to ?? ""}
-              onChange={(e) => handleToChange(e.target.value)}
-            />
-          </div>
-        </div>
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full text-muted-foreground"
-            onClick={clearFilters}
-          >
-            <XIcon className="size-3.5" />
-            Clear filter
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
+      )}
+    </FilterPopover>
+  )
+}
+
+function YearButton({
+  onClick,
+  children,
+}: {
+  onClick: () => void
+  children: string
+}) {
+  return (
+    <Button variant="outline" size="sm" className="flex-1 text-xs" onClick={onClick}>
+      {children}
+    </Button>
+  )
+}
+
+function DateInput({
+  ref,
+  id,
+  label,
+  defaultValue,
+  onChange,
+}: {
+  ref: Ref<HTMLInputElement>
+  id: string
+  label: string
+  defaultValue?: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      <Input
+        ref={ref}
+        id={id}
+        type="date"
+        className="h-8 text-sm"
+        defaultValue={defaultValue ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
   )
 }

@@ -19,11 +19,12 @@ export function AccountFavicon({ website, size = 20, className }: AccountFavicon
   const urls = getFaviconUrls(website)
   const [index, setIndex] = useState(0)
 
-  if (index >= urls.length) return null
+  const url = urls[index]
+  if (url === undefined) return null
 
   return (
     <Image
-      src={urls[index]}
+      src={url}
       alt="Institution logo"
       width={size}
       height={size}

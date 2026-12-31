@@ -1,5 +1,6 @@
 "use client"
 
+import { maybe } from "@/lib/optional"
 import { deleteTransactionAction } from "@/actions/transaction.actions"
 import { Button } from "@/components/ui/button"
 import { Trash2Icon } from "lucide-react"
@@ -16,8 +17,8 @@ export function DeleteTransactionButton({
   function handleDelete() {
     if (!confirm("Delete this transaction? This cannot be undone.")) return
     startTransition(async () => {
-      const result = await deleteTransactionAction(txId)
-      if (result?.error) toast.error(result.error)
+      const result = maybe(await deleteTransactionAction(txId))
+      if (result?.ok === false) toast.error(result.error)
     })
   }
 

@@ -79,36 +79,57 @@ export function ExposurePanel({ holdings, overrides, onChange, currency }: Expos
             </p>
             <div className="divide-y">
               {holdings.map((holding) => (
-                <label
+                <ClassificationRow
                   key={holding.symbol}
-                  className="grid gap-2 py-2 sm:grid-cols-2 sm:items-center"
-                >
-                  <span className="min-w-0 break-all">
-                    {holding.symbol}
-                    <span className="block text-xs text-muted-foreground">
-                      {formatCurrency(holding.value, currency)}
-                    </span>
-                  </span>
-                  <select
-                    className="w-full min-w-0 rounded-md border bg-background p-2 text-sm"
-                    aria-label={`Exposure for ${holding.symbol}`}
-                    value={overrides[holding.symbol] ?? ""}
-                    onChange={(event) => setExposure(holding.symbol, event.target.value)}
-                  >
-                    <option value="">Auto · {exposures[classifyExposure(holding)].label}</option>
-                    {Object.entries(exposures).map(([key, { label, volatility }]) => (
-                      <option key={key} value={key}>
-                        {label}
-                        {volatility === null ? "" : ` · ${volatility}%`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  holding={holding}
+                  currency={currency}
+                  value={overrides[holding.symbol] ?? ""}
+                  onChange={(value) => setExposure(holding.symbol, value)}
+                />
               ))}
             </div>
           </details>
         </>
       )}
     </section>
+  )
+}
+
+function ClassificationRow({
+  holding,
+  currency,
+  value,
+  onChange,
+}: {
+  holding: FireHolding
+  currency: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <label
+      className="grid gap-2 py-2 sm:grid-cols-2 sm:items-center"
+    >
+      <span className="min-w-0 break-all">
+        {holding.symbol}
+        <span className="block text-xs text-muted-foreground">
+          {formatCurrency(holding.value, currency)}
+        </span>
+      </span>
+      <select
+        className="w-full min-w-0 rounded-md border bg-background p-2 text-sm"
+        aria-label={`Exposure for ${holding.symbol}`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Auto · {exposures[classifyExposure(holding)].label}</option>
+        {Object.entries(exposures).map(([key, { label, volatility }]) => (
+          <option key={key} value={key}>
+            {label}
+            {volatility === null ? "" : ` · ${volatility}%`}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }

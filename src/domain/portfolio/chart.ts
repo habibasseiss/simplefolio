@@ -52,11 +52,10 @@ class SymbolCursor {
 
   /** Moves to `time` and returns the symbol's contribution since the last call. */
   advanceTo(time: number) {
-    while (
-      this.nextEntry < this.entries.length &&
-      this.entries[this.nextEntry].date.getTime() <= time
-    ) {
-      const entry = this.entries[this.nextEntry++];
+    for (;;) {
+      const entry = this.entries[this.nextEntry];
+      if (!entry || entry.date.getTime() > time) break;
+      this.nextEntry++;
       const rate = this.rateOf(entry.account.currency);
       applyTrade(this.position, entry, rate);
       const flow = cashFlow(entry, rate);
@@ -65,11 +64,11 @@ class SymbolCursor {
         this.pendingContributions += flow;
       }
     }
-    while (
-      this.nextPrice < this.prices.length &&
-      this.prices[this.nextPrice].date.getTime() <= time
-    ) {
-      this.price = this.prices[this.nextPrice++];
+    for (;;) {
+      const price = this.prices[this.nextPrice];
+      if (!price || price.date.getTime() > time) break;
+      this.nextPrice++;
+      this.price = price;
     }
 
     // Until a first price exists the position has no value. Hold its flows back

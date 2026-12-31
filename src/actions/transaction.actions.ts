@@ -1,6 +1,6 @@
 "use server";
 
-import type { ActionResult } from "@/actions/types";
+import { type ActionResult, invalidInput } from "@/actions/types";
 import { getCurrentUserId } from "@/data/user";
 import {
   createTransactionSchema,
@@ -21,7 +21,7 @@ export async function createTransactionAction(
 ): Promise<ActionResult> {
   const parsed = createTransactionSchema.safeParse(readFields(formData));
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const accountId = (formData.get("accountId") as string) || routeAccountId;
@@ -42,7 +42,7 @@ export async function updateTransactionAction(
     ...(formData.get("type") !== "DIVIDEND" && { nraTax: undefined }),
   });
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const result = await updateTransaction(
@@ -51,7 +51,7 @@ export async function updateTransactionAction(
     (formData.get("accountId") as string) || null,
     parsed.data,
   );
-  if ("error" in result) return result;
+  if ("error" in result) return { ok: false, error: result.error };
 
   revalidatePath(`/accounts/${result.accountId}`);
   revalidatePath(`/accounts/${result.previousAccountId}`);
@@ -63,7 +63,7 @@ export async function deleteTransactionAction(
   txId: string,
 ): Promise<ActionResult> {
   const result = await deleteTransaction(getCurrentUserId(), txId);
-  if ("error" in result) return result;
+  if ("error" in result) return { ok: false, error: result.error };
 
   revalidatePath(`/accounts/${result.accountId}`);
   redirect(`/accounts/${result.accountId}`);

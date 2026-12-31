@@ -1,6 +1,7 @@
 import YahooFinance from "yahoo-finance2";
 import { toIsoDate, toUtcMidnight } from "@/domain/dates";
 import { toMajorUnit } from "@/domain/money";
+import { maybe } from "@/lib/optional";
 import type { PricePoint } from "@/domain/portfolio/types";
 import type { Dividend, PriceProvider, Quote, SymbolMatch } from "./types";
 
@@ -11,7 +12,7 @@ const EXCLUDED_QUOTE_TYPES = new Set(["MUTUALFUND", "FUTURE"]);
 
 /** Returns null when Yahoo has no price for the symbol. */
 export async function fetchQuote(symbol: string): Promise<Quote | null> {
-  const quote = await yahoo.quote(symbol);
+  const quote = maybe(await yahoo.quote(symbol));
   if (!quote?.regularMarketPrice) return null;
 
   const { currency, factor } = toMajorUnit(quote.currency ?? "USD");
@@ -34,7 +35,7 @@ export async function fetchDividends(
     events: "div",
     return: "object",
   });
-  const { factor } = toMajorUnit(meta.currency ?? "USD");
+  const { factor } = toMajorUnit(maybe(meta.currency) ?? "USD");
 
   return Object.values(events?.dividends ?? {})
     .map(({ date, amount }) => ({
@@ -54,7 +55,7 @@ async function fetchPrices(symbol: string, from: Date): Promise<PricePoint[]> {
     interval: "1wk",
     return: "array",
   });
-  const { currency, factor } = toMajorUnit(meta.currency ?? "USD");
+  const { currency, factor } = toMajorUnit(maybe(meta.currency) ?? "USD");
 
   return quotes.flatMap(({ date, close }) =>
     close == null
@@ -65,7 +66,7 @@ async function fetchPrices(symbol: string, from: Date): Promise<PricePoint[]> {
 
 /** Units of `currency` that one US dollar buys. */
 export async function fetchUsdRate(currency: string): Promise<number> {
-  const quote = await yahoo.quote(`USD${currency}=X`);
+  const quote = maybe(await yahoo.quote(`USD${currency}=X`));
   if (!quote?.regularMarketPrice) {
     throw new Error(`No exchange rate available for USD/${currency}`);
   }
@@ -77,7 +78,7 @@ export async function fetchSymbolInfo(
   ticker: string,
 ): Promise<Omit<SymbolMatch, "ticker">> {
   try {
-    const quote = await yahoo.quote(ticker);
+    const quote = maybe(await yahoo.quote(ticker));
     return {
       name: quote?.longName ?? quote?.shortName ?? null,
       exchange: quote?.fullExchangeName ?? null,

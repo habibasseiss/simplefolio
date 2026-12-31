@@ -1,10 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import nextConfig from "../../next.config";
 import { config as proxyConfig, proxy } from "../proxy";
-import syncWorker from "../../workers/sync";
+import { defined } from "@/domain/required";
 
 function stripJsoncComments(source: string): string {
   // Remove single-line `//` comments outside string literals.
@@ -14,176 +13,20 @@ function stripJsoncComments(source: string): string {
     .join("\n");
 }
 
-beforeEach(() => {
-  vi.unstubAllEnvs();
-  vi.stubEnv("CRON_INTERNAL_ONLY", "true");
-});
-
 describe("src/proxy.ts", () => {
-  it("sets no-shared-caching and security headers on personalized reads", () => {
-    const response = proxy(new NextRequest("https://portfolio.example.com/dashboard"));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe(
+  it("sets no-shared-caching and security headers on every response it handles", () => {
+    const { status, headers } = proxy();
+    expect(status).toBe(200);
+    expect(headers.get("cache-control")).toBe(
       "private, no-store, no-cache, must-revalidate",
     );
-    expect(response.headers.get("cdn-cache-control")).toBe("no-store");
-    expect(response.headers.get("cloudflare-cdn-cache-control")).toBe("no-store");
-    expect(response.headers.get("pragma")).toBe("no-cache");
-    expect(response.headers.get("vary")).toContain("CF-Access-Jwt-Assertion");
-    expect(response.headers.get("vary")).toContain("CF-Access-Client-Id");
-    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(response.headers.get("x-frame-options")).toBe("DENY");
-  });
-
-  it("denies public and spoofed /api/cron/* requests for any method even with Bearer", () => {
-    const cases: Array<[string, NextRequest]> = [
-      [
-        "public host POST with Bearer",
-        new NextRequest("https://portfolio.example.com/api/cron/sync", {
-          method: "POST",
-          headers: { authorization: "Bearer valid-secret" },
-        }),
-      ],
-      [
-        "public host GET",
-        new NextRequest("https://portfolio.example.com/api/cron/sync", {
-          method: "GET",
-        }),
-      ],
-      [
-        "internal host with cf-ray",
-        new NextRequest("https://cron.simplefolio.internal/api/cron/sync", {
-          method: "POST",
-          headers: {
-            authorization: "Bearer valid-secret",
-            "cf-ray": "99999-GRU",
-          },
-        }),
-      ],
-      [
-        "internal host with x-forwarded-host at outer proxy boundary",
-        new NextRequest("https://cron.simplefolio.internal/api/cron/sync", {
-          method: "POST",
-          headers: {
-            authorization: "Bearer valid-secret",
-            "x-forwarded-host": "cron.simplefolio.internal",
-          },
-        }),
-      ],
-      [
-        "loopback when CRON_INTERNAL_ONLY=true",
-        new NextRequest("http://localhost:8787/api/cron/sync", {
-          method: "POST",
-          headers: { authorization: "Bearer valid-secret" },
-        }),
-      ],
-    ];
-
-    for (const [, req] of cases) {
-      const response = proxy(req);
-      expect(response.status).toBe(403);
-      expect(response.headers.get("cache-control")).toContain("no-store");
-    }
-  });
-
-  it("allows loopback requests with matching or equivalent loopback Host when CRON_INTERNAL_ONLY=false", () => {
-    vi.stubEnv("CRON_INTERNAL_ONLY", "false");
-    const cases = [
-      new NextRequest("http://localhost:3005/api/cron/sync", {
-        method: "POST",
-        headers: { host: "localhost:3005", authorization: "Bearer valid-secret" },
-      }),
-      new NextRequest("http://localhost:3005/api/cron/sync", {
-        method: "POST",
-        headers: { host: "127.0.0.1:3005", authorization: "Bearer valid-secret" },
-      }),
-      new NextRequest("http://localhost:3005/api/cron/sync", {
-        method: "POST",
-        headers: { host: "[::1]:3005", authorization: "Bearer valid-secret" },
-      }),
-      new NextRequest("http://127.0.0.1:3005/api/cron/sync", {
-        method: "POST",
-        headers: {
-          host: "localhost:3005",
-          "x-forwarded-host": "127.0.0.1:3005",
-          "x-forwarded-port": "3005",
-          "x-forwarded-proto": "http",
-          "x-forwarded-for": "127.0.0.1",
-          "sec-fetch-mode": "cors",
-          authorization: "Bearer valid-secret",
-        },
-      }),
-    ];
-
-    for (const req of cases) {
-      const response = proxy(req);
-      expect(response.status).toBe(200);
-    }
-
-    // Public Host header or non-loopback proxy headers on loopback URL must still be rejected.
-    expect(
-      proxy(
-        new NextRequest("http://localhost:3005/api/cron/sync", {
-          method: "POST",
-          headers: { host: "portfolio.example.com", authorization: "Bearer valid-secret" },
-        }),
-      ).status,
-    ).toBe(403);
-    expect(
-      proxy(
-        new NextRequest("http://localhost:3005/api/cron/sync", {
-          method: "POST",
-          headers: { "x-forwarded-for": "203.0.113.10", authorization: "Bearer valid-secret" },
-        }),
-      ).status,
-    ).toBe(403);
-    expect(
-      proxy(
-        new NextRequest("http://localhost:3005/api/cron/sync", {
-          method: "POST",
-          headers: { "x-forwarded-host": "portfolio.example.com", authorization: "Bearer valid-secret" },
-        }),
-      ).status,
-    ).toBe(403);
-    expect(
-      proxy(
-        new NextRequest("http://localhost:3005/api/cron/sync", {
-          method: "POST",
-          headers: { "x-forwarded-for": "203.0.113.10, 127.0.0.1", authorization: "Bearer valid-secret" },
-        }),
-      ).status,
-    ).toBe(403);
-  });
-
-  it("allows internal service-binding POST to /api/cron/sync", () => {
-    const response = proxy(
-      new NextRequest("https://cron.simplefolio.internal/api/cron/sync", {
-        method: "POST",
-        headers: { authorization: "Bearer valid-secret" },
-      }),
-    );
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toContain("no-store");
-  });
-
-  it("allows reads of pages and API routes without shared caching", () => {
-    const readRequests = [
-      new NextRequest("https://portfolio.example.com/dashboard", { method: "GET" }),
-      new NextRequest("https://portfolio.example.com/accounts", { method: "HEAD" }),
-      new NextRequest("https://portfolio.example.com/api/agent/portfolio", {
-        method: "GET",
-      }),
-      new NextRequest("https://portfolio.example.com/api/export/transactions", {
-        method: "GET",
-      }),
-    ];
-
-    for (const req of readRequests) {
-      const response = proxy(req);
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toContain("private");
-      expect(response.headers.get("cache-control")).toContain("no-store");
-    }
+    expect(headers.get("cdn-cache-control")).toBe("no-store");
+    expect(headers.get("cloudflare-cdn-cache-control")).toBe("no-store");
+    expect(headers.get("pragma")).toBe("no-cache");
+    expect(headers.get("vary")).toContain("CF-Access-Jwt-Assertion");
+    expect(headers.get("vary")).toContain("CF-Access-Client-Id");
+    expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("x-frame-options")).toBe("DENY");
   });
 
   it("matches all personalized routes including pages, Server Actions, and API routes", () => {
@@ -193,13 +36,13 @@ describe("src/proxy.ts", () => {
   });
 });
 
-describe("hardening invariants across next.config.ts, workers/sync, and Wrangler configs", () => {
+describe("hardening invariants across next.config.ts and Wrangler configs", () => {
   it("configures belt-and-suspenders no-shared-caching headers in next.config.ts", async () => {
     const rules = await nextConfig.headers?.();
     expect(rules).toBeDefined();
-    expect(rules!.length).toBeGreaterThan(0);
+    expect(defined(rules).length).toBeGreaterThan(0);
     const headerMap = new Map(
-      rules![0].headers.map(({ key, value }) => [key.toLowerCase(), value]),
+      defined(rules)[0]?.headers.map(({ key, value }) => [key.toLowerCase(), value]),
     );
     expect(headerMap.get("cache-control")).toContain("private");
     expect(headerMap.get("cache-control")).toContain("no-store");
@@ -207,39 +50,25 @@ describe("hardening invariants across next.config.ts, workers/sync, and Wrangler
     expect(headerMap.get("cloudflare-cdn-cache-control")).toBe("no-store");
   });
 
-  it("exposes no public fetch handler on workers/sync", () => {
-    expect(typeof syncWorker.scheduled).toBe("function");
-    expect(syncWorker.fetch).toBeUndefined();
-  });
+  it("keeps schedules and alternate URLs disabled, with no secrets in Wrangler configs", async () => {
+    const read = async (path: string) =>
+      JSON.parse(
+        stripJsoncComments(await readFile(resolve(__dirname, "../..", path), "utf8")),
+      ) as Record<string, unknown> & {
+        vars?: Record<string, unknown>;
+        triggers?: { crons: string[] };
+        env?: Record<string, { triggers?: { crons: string[] } }>;
+      };
+    const appCfg = await read("wrangler.jsonc");
 
-  it("keeps schedules disabled, alternate URLs disabled, and no CRON_SECRET in Wrangler configs", async () => {
-    const repoRoot = resolve(__dirname, "../..");
-    const [appCfgRaw, syncCfgRaw, tesouroCfgRaw] = await Promise.all([
-      readFile(resolve(repoRoot, "wrangler.jsonc"), "utf8"),
-      readFile(resolve(repoRoot, "workers/sync/wrangler.jsonc"), "utf8"),
-      readFile(resolve(repoRoot, "workers/tesouro/wrangler.jsonc"), "utf8"),
-    ]);
+    expect(appCfg.workers_dev).toBe(false);
+    expect(appCfg.preview_urls).toBe(false);
+    expect(appCfg.routes).toBeUndefined();
+    expect(appCfg.vars?.CF_ACCESS_CLIENT_SECRET).toBeUndefined();
 
-    const appCfg = JSON.parse(stripJsoncComments(appCfgRaw)) as Record<string, unknown>;
-    const syncCfg = JSON.parse(stripJsoncComments(syncCfgRaw)) as Record<string, unknown>;
-    const tesouroCfg = JSON.parse(stripJsoncComments(tesouroCfgRaw)) as Record<string, unknown>;
-
-    for (const cfg of [appCfg, syncCfg, tesouroCfg]) {
-      expect(cfg.workers_dev).toBe(false);
-      expect(cfg.preview_urls).toBe(false);
-      expect(cfg.routes).toBeUndefined();
-      expect((cfg.vars as Record<string, unknown> | undefined)?.CRON_SECRET).toBeUndefined();
-      expect((cfg.vars as Record<string, unknown> | undefined)?.CF_ACCESS_CLIENT_SECRET).toBeUndefined();
+    expect(appCfg.vars).toEqual({ CURRENCIES: "USD,BRL", NRA_TAX: "0.30" });
+    for (const block of Object.values(appCfg.env ?? {})) {
+      expect(block.triggers?.crons).toEqual([]);
     }
-
-    expect((appCfg.vars as Record<string, unknown>)?.CURRENCIES).toBe("USD,BRL");
-    expect((appCfg.vars as Record<string, unknown>)?.NRA_TAX).toBe("0.30");
-    expect((appCfg.vars as Record<string, unknown>)?.CRON_INTERNAL_ONLY).toBe("true");
-
-    expect((syncCfg.triggers as { crons: string[] }).crons).toEqual([]);
-    expect((tesouroCfg.triggers as { crons: string[] }).crons).toEqual([]);
-    expect(syncCfg.d1_databases).toBeUndefined();
-    expect(syncCfg.r2_buckets).toBeUndefined();
-    expect(syncCfg.services).toEqual([{ binding: "APP", service: "simplefolio" }]);
   });
 });

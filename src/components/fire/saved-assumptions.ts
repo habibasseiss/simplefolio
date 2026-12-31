@@ -5,6 +5,7 @@ import {
   type ExposureOverrides,
   type FireInputs,
 } from "@/domain/fire/exposure"
+import { defined } from "@/domain/required";
 
 export const STORAGE_KEY = "simplefolio.fire.plans.v2"
 export const LEGACY_KEY = "simplefolio.fire.assumptions.v1"
@@ -44,17 +45,28 @@ export function parseSavedAssumptions(raw: string | null) {
 
 function isScenario(value: unknown): value is Scenario {
   if (!value || typeof value !== "object") return false
-  const s = value as Scenario
+  const s: Partial<Scenario> = value
   return (
     !!s.plan &&
     validPlan(s.plan) &&
-    ["USD", "BRL"].includes(s.spending) &&
-    ["custom", 3, 6, 12].includes(s.source) &&
+    isSpending(s.spending) &&
+    isSource(s.source) &&
     typeof s.useAllocation === "boolean" &&
-    !!s.overrides &&
-    typeof s.overrides === "object" &&
-    !Array.isArray(s.overrides) &&
-    Object.values(s.overrides).every(isExposure)
+    isOverrides(s.overrides)
+  )
+}
+
+const isSpending = (value: unknown) => value === "USD" || value === "BRL"
+
+const isSource = (value: unknown) =>
+  value === "custom" || value === 3 || value === 6 || value === 12
+
+function isOverrides(value: unknown): boolean {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every(isExposure)
   )
 }
 
@@ -65,7 +77,7 @@ export function restore(raw: string | null, legacy: string | null, inputs: FireI
       isScenario(data?.active) &&
       Array.isArray(data.saved) &&
       data.saved.every(
-        (item: Workspace["saved"][number]) =>
+        (item: { name?: unknown; scenario?: unknown } | null) =>
           typeof item?.name === "string" && isScenario(item.scenario),
       )
     )
@@ -108,14 +120,14 @@ export function resolveScenario(s: Scenario, inputs: FireInputs): Plan | null {
 
 export function parseReturns(raw: string) {
   const lines = raw.trim().split(/\r?\n/)
-  if (/^year[,;\t]/i.test(lines[0])) lines.shift()
+  if (/^year[,;\t]/i.test(lines[0] ?? "")) lines.shift()
   const rows: FireInputs["history"] = []
   for (const line of lines) {
     const match = line.trim().match(/^(\d{4})[,;\t]\s*([-+]?\d+(?:\.\d+)?)%?$/)
     if (!match) return null
     const year = Number(match[1])
     const returnPct = Number(match[2])
-    if (returnPct < -100 || returnPct > 1000 || (rows.length && rows.at(-1)!.year + 1 !== year))
+    if (returnPct < -100 || returnPct > 1000 || (rows.length && defined(rows.at(-1)).year + 1 !== year))
       return null
     rows.push({ year, returnPct })
   }

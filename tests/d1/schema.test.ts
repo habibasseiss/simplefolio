@@ -27,6 +27,7 @@ import {
   wranglerPersistStatePath,
   type LocalD1Handle,
 } from "./setup";
+import { defined } from "../../src/domain/required";
 
 const handles: LocalD1Handle[] = [];
 
@@ -118,6 +119,7 @@ describe("D1 test harness & real Wrangler migrations", () => {
           "price_history",
           "fx_rate_history",
           "symbols",
+          "tesouro_bonds",
           "d1_migrations",
         ]),
       );
@@ -141,6 +143,8 @@ describe("D1 test harness & real Wrangler migrations", () => {
           "price_history_symbol_provider_date_uidx",
           "fx_rate_history_date_currency_source_uidx",
           "fx_rate_history_currency_source_idx",
+          "tesouro_bonds_title_idx",
+          "tesouro_bonds_base_date_idx",
         ]),
       );
     });
@@ -163,8 +167,8 @@ describe("D1 test harness & real Wrangler migrations", () => {
       with: { accounts: true },
     });
     expect(firstUsers).toHaveLength(1);
-    expect(firstUsers[0].id).toBe(getCurrentUserId());
-    expect(firstUsers[0].accounts).toEqual([]);
+    expect(firstUsers[0]?.id).toBe(getCurrentUserId());
+    expect(firstUsers[0]?.accounts).toEqual([]);
 
     // Switching the resolver binding takes effect immediately on the next getDb() call.
     activeBinding = second.binding;
@@ -308,7 +312,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: new Date("2025-01-10T00:00:00.000Z"),
         quantity: 10,
         unitPrice: 185.5,
-        accountId: acc1.id,
+        accountId: defined(acc1?.id),
       },
       {
         type: "BUY",
@@ -316,7 +320,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: new Date("2025-01-10T00:00:00.000Z"),
         quantity: 100,
         unitPrice: 36.2,
-        accountId: acc2.id,
+        accountId: defined(acc2?.id),
       },
       {
         type: "BUY",
@@ -324,31 +328,31 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: new Date("2025-01-10T00:00:00.000Z"),
         quantity: 5,
         unitPrice: 120,
-        accountId: accOther.id,
+        accountId: defined(accOther?.id),
       },
     ]);
 
     // Deleting acc1 cascades only acc1's transactions
-    await db.delete(accounts).where(eq(accounts.id, acc1.id));
+    await db.delete(accounts).where(eq(accounts.id, defined(acc1?.id)));
     expect(
       await db
         .select()
         .from(transactions)
-        .where(eq(transactions.accountId, acc1.id)),
+        .where(eq(transactions.accountId, defined(acc1?.id))),
     ).toEqual([]);
     expect(
       await db
         .select()
         .from(transactions)
-        .where(eq(transactions.accountId, acc2.id)),
+        .where(eq(transactions.accountId, defined(acc2?.id))),
     ).toHaveLength(1);
 
     // Deleting u1 cascades remaining accounts and transactions, leaving u2 untouched
     await db.delete(users).where(eq(users.id, "u1"));
     expect(await db.select().from(accounts)).toHaveLength(1);
     expect(await db.select().from(transactions)).toHaveLength(1);
-    expect((await db.select().from(transactions))[0].accountId).toBe(
-      accOther.id,
+    expect((await db.select().from(transactions))[0]?.accountId).toBe(
+      defined(accOther?.id),
     );
   });
 
@@ -369,7 +373,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
       date: tradeDate,
       quantity: 1,
       unitPrice: 200,
-      accountId: acc.id,
+      accountId: defined(acc?.id),
     });
     await expectSqliteError(
       db.insert(transactions).values({
@@ -379,7 +383,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: tradeDate,
         quantity: 2,
         unitPrice: 201,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
       }),
       /UNIQUE constraint failed: transactions\.id/i,
     );
@@ -479,7 +483,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
             account_id, created_at, updated_at
           ) VALUES (?, 'BUY', 'AAPL', 'EQUITY', 'YAHOO', ?, 1, 100, 0, 2, 0, ?, ?, ?)`,
         )
-        .bind(createId(), nowMs, acc.id, nowMs, nowMs)
+        .bind(createId(), nowMs, defined(acc?.id), nowMs, nowMs)
         .run(),
     ).rejects.toThrow(/CHECK/i);
 
@@ -493,7 +497,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
             account_id, created_at, updated_at
           ) VALUES (?, 'BUY', 'AAPL', 'EQUITY', 'YAHOO', ?, 1, 100, 0, 0, -1, ?, ?, ?)`,
         )
-        .bind(createId(), nowMs, acc.id, nowMs, nowMs)
+        .bind(createId(), nowMs, defined(acc?.id), nowMs, nowMs)
         .run(),
     ).rejects.toThrow(/CHECK/i);
 
@@ -507,7 +511,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
             account_id, created_at, updated_at
           ) VALUES (?, 'BUY', 'AAPL', 'EQUITY', 'YAHOO', ?, 1, 100, 0, '{bad-json', 0, 0, ?, ?, ?)`,
         )
-        .bind(createId(), nowMs, acc.id, nowMs, nowMs)
+        .bind(createId(), nowMs, defined(acc?.id), nowMs, nowMs)
         .run(),
     ).rejects.toThrow(/CHECK/i);
 
@@ -520,7 +524,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
             account_id, created_at, updated_at
           ) VALUES (?, 'BUY', 'AAPL', 'EQUITY', 'YAHOO', ?, 1, 100, 0, 'null', 0, 0, ?, ?, ?)`,
         )
-        .bind(createId(), nowMs, acc.id, nowMs, nowMs)
+        .bind(createId(), nowMs, defined(acc?.id), nowMs, nowMs)
         .run(),
     ).rejects.toThrow(/CHECK/i);
 
@@ -562,9 +566,9 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
       .select()
       .from(symbols)
       .where(eq(symbols.ticker, "RAW_DEFAULT_SYM"));
-    expect(drizzleSym.withholdingRefundable).toBe(false);
-    expect(drizzleSym.instrumentType).toBe("EQUITY");
-    expect(drizzleSym.instrumentProvider).toBe("YAHOO");
+    expect(drizzleSym?.withholdingRefundable).toBe(false);
+    expect(drizzleSym?.instrumentType).toBe("EQUITY");
+    expect(drizzleSym?.instrumentProvider).toBe("YAHOO");
   });
 
   it("round-trips UTC millisecond timestamps, floats, opaque IDs, JSON null vs snapshot, and omitted vs explicit null partial updates", async () => {
@@ -585,8 +589,8 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
       .returning();
 
     // Opaque text ID generated consistently
-    expect(typeof acc.id).toBe("string");
-    expect(acc.id.length).toBeGreaterThanOrEqual(20);
+    expect(typeof defined(acc?.id)).toBe("string");
+    expect(defined(acc?.id).length).toBeGreaterThanOrEqual(20);
 
     const snapshot: FxSnapshots = {
       "USD/BRL": { source: "PTAX", buy: 4.9931, sell: 4.9937 },
@@ -612,7 +616,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         fxSnapshots: snapshot,
         reinvestDividends: true,
         isDrip: true,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: txCreated,
         updatedAt: txUpdated,
       })
@@ -629,24 +633,24 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         quantity: 1.5,
         unitPrice: 2345.67,
         fxSnapshots: null,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: txCreated,
         updatedAt: txUpdated,
       })
       .returning();
 
     // Verify exact round-trip of timestamps (stored as SQLite integers), floats, booleans, and JSON
-    expect(txWithSnap.date.getTime()).toBe(tradeDate.getTime());
-    expect(txWithSnap.createdAt.getTime()).toBe(txCreated.getTime());
-    expect(txWithSnap.updatedAt.getTime()).toBe(txUpdated.getTime());
-    expect(txWithSnap.quantity).toBe(12.345678);
-    expect(txWithSnap.unitPrice).toBe(111.11250305175781);
-    expect(txWithSnap.purchaseRate).toBe(6.12);
-    expect(txWithSnap.nraTax).toBe(0.3);
-    expect(txWithSnap.reinvestDividends).toBe(true);
-    expect(txWithSnap.isDrip).toBe(true);
-    expect(txWithSnap.fxSnapshots).toEqual(snapshot);
-    expect(txWithNullSnap.fxSnapshots).toBeNull();
+    expect(txWithSnap?.date.getTime()).toBe(tradeDate.getTime());
+    expect(txWithSnap?.createdAt.getTime()).toBe(txCreated.getTime());
+    expect(txWithSnap?.updatedAt.getTime()).toBe(txUpdated.getTime());
+    expect(txWithSnap?.quantity).toBe(12.345678);
+    expect(txWithSnap?.unitPrice).toBe(111.11250305175781);
+    expect(txWithSnap?.purchaseRate).toBe(6.12);
+    expect(txWithSnap?.nraTax).toBe(0.3);
+    expect(txWithSnap?.reinvestDividends).toBe(true);
+    expect(txWithSnap?.isDrip).toBe(true);
+    expect(txWithSnap?.fxSnapshots).toEqual(snapshot);
+    expect(txWithNullSnap?.fxSnapshots).toBeNull();
 
     const rawTypes = await binding
       .prepare(
@@ -655,7 +659,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
                 typeof(reinvest_dividends) AS dripFlagType
          FROM transactions WHERE id = ?`,
       )
-      .bind(txWithNullSnap.id)
+      .bind(defined(txWithNullSnap?.id))
       .first<{
         dateType: string;
         createdType: string;
@@ -676,7 +680,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
       .select({ id: transactions.id })
       .from(transactions)
       .where(isNull(transactions.fxSnapshots));
-    expect(missingSnap.map((r) => r.id)).toEqual([txWithNullSnap.id]);
+    expect(missingSnap.map((r) => r.id)).toEqual([defined(txWithNullSnap?.id)]);
 
     // Partial update: undefined/omitted preserves stored value, explicit null clears column to SQL NULL
     const explicitUpdateTime = new Date("2025-04-01T10:20:30.400Z");
@@ -691,26 +695,26 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         fxSnapshots: null,
         updatedAt: explicitUpdateTime,
       })
-      .where(eq(transactions.id, txWithSnap.id));
+      .where(eq(transactions.id, defined(txWithSnap?.id)));
 
     const [afterUpdate] = await db
       .select()
       .from(transactions)
-      .where(eq(transactions.id, txWithSnap.id));
+      .where(eq(transactions.id, defined(txWithSnap?.id)));
 
-    expect(afterUpdate.notes).toBe("keep me on omitted update");
-    expect(afterUpdate.isDrip).toBe(true);
-    expect(afterUpdate.reinvestDividends).toBe(true);
-    expect(afterUpdate.purchaseRate).toBe(6.12);
-    expect(afterUpdate.nraTax).toBeNull();
-    expect(afterUpdate.fxSnapshots).toBeNull();
-    expect(afterUpdate.createdAt.getTime()).toBe(txCreated.getTime());
-    expect(afterUpdate.updatedAt.getTime()).toBe(explicitUpdateTime.getTime());
+    expect(afterUpdate?.notes).toBe("keep me on omitted update");
+    expect(afterUpdate?.isDrip).toBe(true);
+    expect(afterUpdate?.reinvestDividends).toBe(true);
+    expect(afterUpdate?.purchaseRate).toBe(6.12);
+    expect(afterUpdate?.nraTax).toBeNull();
+    expect(afterUpdate?.fxSnapshots).toBeNull();
+    expect(afterUpdate?.createdAt.getTime()).toBe(txCreated.getTime());
+    expect(afterUpdate?.updatedAt.getTime()).toBe(explicitUpdateTime.getTime());
 
     // Confirm fx_snapshots was cleared to true SQL NULL (not string "null")
     const clearedRaw = await binding
       .prepare("SELECT typeof(fx_snapshots) AS t FROM transactions WHERE id = ?")
-      .bind(txWithSnap.id)
+      .bind(defined(txWithSnap?.id))
       .first<{ t: string }>();
     expect(clearedRaw?.t).toBe("null");
 
@@ -718,27 +722,27 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
     await db
       .update(accounts)
       .set({ name: "US Brokerage Renamed", website: undefined })
-      .where(eq(accounts.id, acc.id));
+      .where(eq(accounts.id, defined(acc?.id)));
     const [accAfterRename] = await db
       .select()
       .from(accounts)
-      .where(eq(accounts.id, acc.id));
-    expect(accAfterRename.name).toBe("US Brokerage Renamed");
-    expect(accAfterRename.website).toBe("https://broker.example.com");
-    expect(accAfterRename.createdAt.getTime()).toBe(accCreated.getTime());
-    expect(accAfterRename.updatedAt.getTime()).toBeGreaterThan(
+      .where(eq(accounts.id, defined(acc?.id)));
+    expect(accAfterRename?.name).toBe("US Brokerage Renamed");
+    expect(accAfterRename?.website).toBe("https://broker.example.com");
+    expect(accAfterRename?.createdAt.getTime()).toBe(accCreated.getTime());
+    expect(accAfterRename?.updatedAt.getTime()).toBeGreaterThan(
       accUpdated.getTime(),
     );
 
     await db
       .update(accounts)
       .set({ website: null })
-      .where(eq(accounts.id, acc.id));
+      .where(eq(accounts.id, defined(acc?.id)));
     const [accAfterClear] = await db
       .select()
       .from(accounts)
-      .where(eq(accounts.id, acc.id));
-    expect(accAfterClear.website).toBeNull();
+      .where(eq(accounts.id, defined(acc?.id)));
+    expect(accAfterClear?.website).toBeNull();
   });
 
   it("assigns monotonic internal transaction sequence for identical timestamps and supports explicit backfill", async () => {
@@ -761,7 +765,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
           date: sameDay,
           quantity: 10,
           unitPrice: 100,
-          accountId: acc.id,
+          accountId: defined(acc?.id),
           createdAt: sameCreatedAt,
           updatedAt: sameCreatedAt,
         },
@@ -772,7 +776,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
           date: sameDay,
           quantity: 5,
           unitPrice: 110,
-          accountId: acc.id,
+          accountId: defined(acc?.id),
           createdAt: sameCreatedAt,
           updatedAt: sameCreatedAt,
         },
@@ -783,7 +787,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
           date: sameDay,
           quantity: 2,
           unitPrice: 105,
-          accountId: acc.id,
+          accountId: defined(acc?.id),
           createdAt: sameCreatedAt,
           updatedAt: sameCreatedAt,
         },
@@ -803,14 +807,14 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: sameDay,
         quantity: 3,
         unitPrice: 108,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: sameCreatedAt,
         updatedAt: sameCreatedAt,
       })
       .returning();
 
-    expect(afterDelete.sequence).toBe(4);
-    expect(afterDelete.id).not.toBe("tx-tie-c");
+    expect(defined(afterDelete?.sequence)).toBe(4);
+    expect(defined(afterDelete?.id)).not.toBe("tx-tie-c");
 
     // Explicit backfill from Task 1 ordering advances sqlite_sequence for future inserts.
     await db.insert(transactions).values([
@@ -822,7 +826,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: sameDay,
         quantity: 1,
         unitPrice: 400,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: sameCreatedAt,
         updatedAt: sameCreatedAt,
       },
@@ -834,7 +838,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: sameDay,
         quantity: 1,
         unitPrice: 410,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: sameCreatedAt,
         updatedAt: sameCreatedAt,
       },
@@ -848,13 +852,13 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
         date: sameDay,
         quantity: 2,
         unitPrice: 405,
-        accountId: acc.id,
+        accountId: defined(acc?.id),
         createdAt: sameCreatedAt,
         updatedAt: sameCreatedAt,
       })
       .returning();
 
-    expect(postBackfill.sequence).toBe(52);
+    expect(defined(postBackfill?.sequence)).toBe(52);
 
     const orderedMsft = await db
       .select({ id: transactions.id, sequence: transactions.sequence })
@@ -868,7 +872,7 @@ describe("D1 SQLite schema constraints, types, and round-trips", () => {
     expect(orderedMsft).toEqual([
       { id: "cm_legacy_cuid_first", sequence: 50 },
       { id: "cm_legacy_cuid_second", sequence: 51 },
-      { id: postBackfill.id, sequence: 52 },
+      { id: defined(postBackfill?.id), sequence: 52 },
     ]);
   });
 });

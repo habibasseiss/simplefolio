@@ -12,20 +12,17 @@ export async function mapWithConcurrency<T, R>(
   fn: (item: T) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
-  let next = 0;
-  let hasError = false;
-  let firstError: unknown;
+  const queue = items.entries();
+  const errors: unknown[] = [];
 
   async function worker() {
-    while (!hasError && next < items.length) {
-      const index = next++;
+    // The shared iterator hands each item to exactly one worker.
+    for (const [index, item] of queue) {
+      if (errors.length > 0) return;
       try {
-        results[index] = await fn(items[index]);
+        results[index] = await fn(item);
       } catch (error) {
-        if (!hasError) {
-          hasError = true;
-          firstError = error;
-        }
+        errors.push(error);
         return;
       }
     }
@@ -34,8 +31,8 @@ export async function mapWithConcurrency<T, R>(
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, worker),
   );
-  if (hasError) {
-    throw firstError;
+  if (errors.length > 0) {
+    throw errors[0];
   }
   return results;
 }

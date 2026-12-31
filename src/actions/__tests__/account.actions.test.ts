@@ -40,9 +40,11 @@ describe("Account Actions", () => {
     it("returns field errors for invalid data", async () => {
       const formData = new FormData();
       // missing name, missing currency
-      const result = await createAccountAction({}, formData);
-      expect(result.fieldErrors).toBeDefined();
-      expect(result.fieldErrors?.name).toBeDefined();
+      const result = await createAccountAction({ ok: true }, formData);
+      expect(result).toMatchObject({
+        ok: false,
+        fieldErrors: { name: expect.anything() },
+      });
     });
 
     it("creates account and redirects", async () => {
@@ -61,7 +63,7 @@ describe("Account Actions", () => {
       });
 
       try {
-        await createAccountAction({}, formData);
+        await createAccountAction({ ok: true }, formData);
         expect.unreachable("Should have thrown redirect");
       } catch (e) {
         expect(e).toBeInstanceOf(RedirectError);
@@ -92,7 +94,7 @@ describe("Account Actions", () => {
       });
 
       try {
-        await updateAccountAction("acc-2", {}, formData);
+        await updateAccountAction("acc-2", { ok: true }, formData);
         expect.unreachable("Should have thrown redirect");
       } catch (e) {
         expect(e).toBeInstanceOf(RedirectError);

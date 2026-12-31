@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findAccountById, findAccounts } from "@/data/accounts";
-import { FxRateTable, loadPtaxRates } from "@/data/fx-rates";
+import { findUsdRates, FxRateTable, loadPtaxRates } from "@/data/fx-rates";
 import { findPrices } from "@/data/prices";
 import { findRefundableSymbols, findSymbolNames } from "@/data/symbols";
 import { findTransactions, type TransactionRow } from "@/data/transactions";
@@ -9,6 +9,7 @@ import {
   getAgentTaxReport,
   getAgentTransactions,
 } from "../agent";
+import { defined } from "@/domain/required";
 
 vi.mock("next/cache", () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock("@/integrations/yahoo");
@@ -16,6 +17,7 @@ vi.mock("@/data/accounts");
 vi.mock("@/data/fx-rates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/data/fx-rates")>()),
   loadPtaxRates: vi.fn(),
+  findUsdRates: vi.fn(),
 }));
 vi.mock("@/data/prices");
 vi.mock("@/data/symbols");
@@ -42,6 +44,7 @@ const row = (overrides: Partial<TransactionRow>) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(findUsdRates).mockResolvedValue(new Map());
 });
 
 describe("getAgentTransactions", () => {
@@ -122,7 +125,7 @@ describe("getAgentTransactions", () => {
     vi.mocked(findTransactions).mockResolvedValue([row({ type: "DIVIDEND" })]);
 
     const result = await getAgentTransactions("default", {});
-    expect(result?.transactions[0].withholdingTaxPct).toBeNull();
+    expect(result?.transactions[0]?.withholdingTaxPct).toBeNull();
   });
 });
 
@@ -171,13 +174,13 @@ describe("getAgentPortfolio", () => {
       warnings: [expect.stringContaining("No price yet for NEW")],
       totals: { value: 220, cost: 200, unrealizedProfit: 20 },
     });
-    expect(result!.accounts).toEqual([
+    expect(defined(result).accounts).toEqual([
       { id: "a", name: "Broker", currency: "USD" },
     ]);
-    expect(result!.totals.netDividends).toBeCloseTo(1.4);
-    expect(result!.totals.timeWeightedReturnPct).toBeCloseTo(10);
-    expect(result!.totals.annualizedReturnPct).toBeCloseTo(10.7, 0);
-    expect(result!.holdings).toEqual([
+    expect(defined(result).totals.netDividends).toBeCloseTo(1.4);
+    expect(defined(result).totals.timeWeightedReturnPct).toBeCloseTo(10);
+    expect(defined(result).totals.annualizedReturnPct).toBeCloseTo(10.7, 0);
+    expect(defined(result).holdings).toEqual([
       {
         symbol: "VT",
         name: "World",
@@ -207,7 +210,7 @@ describe("getAgentPortfolio", () => {
         allocationPct: null,
       },
     ]);
-    expect(result!.dividendsByYear).toEqual([
+    expect(defined(result).dividendsByYear).toEqual([
       { year: "2024", amount: expect.closeTo(1.4) },
     ]);
   });
@@ -218,7 +221,7 @@ describe("getAgentPortfolio", () => {
     expect(findTransactions).toHaveBeenCalledWith("default", {
       accountId: "a",
     });
-    expect(result!.accounts.map(({ id }) => id)).toEqual(["a"]);
+    expect(defined(result).accounts.map(({ id }) => id)).toEqual(["a"]);
   });
 
   it("returns null for an unknown account", async () => {

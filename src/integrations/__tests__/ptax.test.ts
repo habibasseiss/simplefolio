@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PtaxFetchError } from "@/domain/transaction/ptax";
 import { fetchPtaxRates } from "../ptax";
+import { defined } from "@/domain/required";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const TODAY = "2024-06-20";
@@ -16,7 +17,7 @@ const reply = (value: unknown, status = 200) =>
   new Response(typeof value === "string" ? value : JSON.stringify(value), {
     status,
   });
-const requested = (url: unknown) => String(url).split("/").at(-1)!;
+const requested = (url: unknown) => defined(String(url).split("/").at(-1));
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -45,7 +46,7 @@ describe("fetchPtaxRates", () => {
     expect(await fetchPtaxRates("USD", [day("2024-03-15")])).toEqual(
       new Map([["2024-03-15", { buy: 5, sell: 5.1 }]]),
     );
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init] = defined(fetchMock.mock.calls[0]);
     expect(url).toBe(
       "https://brasilapi.com.br/api/cambio/v1/cotacao/USD/2024-03-15",
     );

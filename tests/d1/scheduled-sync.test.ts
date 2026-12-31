@@ -1,16 +1,13 @@
-import { NextRequest } from "next/server";
-import { revalidatePath } from "next/cache";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as cronSyncPost } from "@/app/api/cron/sync/route";
 import { createAccount } from "@/data/accounts";
+import { runWithD1 } from "@/data/db";
 import { createTransactions } from "@/data/transactions";
 import { getCurrentUserId } from "@/data/user";
 import { getAgentPortfolio } from "@/services/agent";
-import { runScheduledSync } from "../../workers/sync";
+import { runScheduledSync } from "@/services/sync/scheduled";
 import { createLocalD1, type LocalD1Handle } from "./setup";
 
 vi.mock("next/cache", () => ({
-  revalidatePath: vi.fn(),
   unstable_cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
 }));
 
@@ -23,6 +20,30 @@ vi.mock("@/integrations/yahoo", () => ({
   fetchDividends: vi.fn(async () => []),
   fetchUsdRate: vi.fn(async () => 5.0),
   fetchSymbolInfo: vi.fn(async () => ({ name: "Synthetic Corp" })),
+}));
+
+vi.mock("@/integrations/tesouro/client", () => ({
+  loadTesouroRelease: vi.fn(async () => {
+    // Today's quotes are never stale.
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      latestBaseDate: today,
+      latestBonds: [
+        {
+          id: "b1",
+          title: "Tesouro Selic 2029",
+          maturityDate: "2029-03-01",
+          baseDate: today,
+          taxaCompra: 0.1,
+          puCompra: 15_000,
+          puBase: 14_990,
+          taxaVenda: null,
+          puVenda: null,
+        },
+      ],
+      heldPrices: new Map(),
+    };
+  }),
 }));
 
 vi.mock("@/integrations/ptax", () => ({
@@ -61,7 +82,8 @@ describe("Task 8 local D1: fresh views after scheduled sync", () => {
   let ctx: LocalD1Handle;
 
   beforeAll(async () => {
-    ctx = await createLocalD1({ migrate: true, seed: true, bindGlobal: true });
+    ctx = await createLocalD1({ migrate: true, seed: true, bindGlobal: false });
+    await runWithD1(ctx.binding, async () => {
     const account = await createAccount(getCurrentUserId(), {
       name: "Synthetic USD Account",
       currency: "USD",
@@ -85,6 +107,7 @@ describe("Task 8 local D1: fresh views after scheduled sync", () => {
         fxSnapshots: null,
       },
     ]);
+    });
   });
 
   afterAll(async () => {
@@ -99,50 +122,38 @@ describe("Task 8 local D1: fresh views after scheduled sync", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubEnv("CURRENCIES", "USD,BRL");
     vi.stubEnv("NRA_TAX", "0.30");
-    vi.stubEnv("CRON_SECRET", "d1-synthetic-cron-secret");
-    vi.stubEnv("CRON_INTERNAL_ONLY", "true");
   });
 
-  it("writes prices and PTAX via internal scheduled sync, revalidates layout, and serves fresh views immediately", async () => {
+  const portfolio = () =>
+    runWithD1(ctx.binding, () => getAgentPortfolio(getCurrentUserId(), {}));
+  // No resolver is registered: the handler must bind `env.DB` itself.
+  const run = () => runScheduledSync({ DB: ctx.binding } as CloudflareEnv);
+
+  it("writes prices and PTAX through the handler's bindings and serves them", async () => {
     // Before sync: no stored price yet -> holding value is null
-    const beforePortfolio = await getAgentPortfolio(getCurrentUserId(), {});
-    expect(beforePortfolio?.holdings[0]?.price).toBeNull();
-    expect(beforePortfolio?.holdings[0]?.value).toBeNull();
+    const before = await portfolio();
+    expect(before?.holdings[0]?.price).toBeNull();
+    expect(before?.holdings[0]?.value).toBeNull();
 
-    // Run scheduled sync through the `runScheduledSync` service binding interface
-    const internalApp: Fetcher = {
-      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
-        const req = input instanceof Request ? input : new Request(input, init);
-        return cronSyncPost(
-          new NextRequest(req.url, { method: req.method, headers: req.headers }),
-        );
-      },
-    } as unknown as Fetcher;
-
-    const report = await runScheduledSync(
-      internalApp,
-      "d1-synthetic-cron-secret",
+    await run();
+    expect(console.log).toHaveBeenCalledWith(
+      "[cron-sync]",
+      expect.stringContaining(
+        '"pricesSynced":1,"dividendsInserted":0,"ptaxSynced":1,"snapshotsUpdated":1',
+      ),
     );
-    expect(report.prices).toEqual({ synced: 1, errors: [] });
-    expect(report.ptaxSync).toEqual({ synced: 1, skipped: 0, errors: [] });
-    expect(report.ptaxBackfill).toEqual({ updated: 1, skipped: 0 });
-    expect(revalidatePath).toHaveBeenCalledWith("/", "layout");
 
-    // Immediately after scheduled write: portfolio view reflects fresh price ($150 * 10 = $1,500)
-    const afterPortfolio = await getAgentPortfolio(getCurrentUserId(), {});
-    expect(afterPortfolio?.holdings[0]?.price).toBe(150);
-    expect(afterPortfolio?.holdings[0]?.value).toBe(1500);
-    expect(afterPortfolio?.totals.unrealizedProfit).toBe(500);
+    const after = await portfolio();
+    expect(after?.holdings[0]?.price).toBe(150);
+    expect(after?.holdings[0]?.value).toBe(1500);
+    expect(after?.totals.unrealizedProfit).toBe(500);
 
-    // Repeating scheduled sync is idempotent (no duplicate rows)
-    const secondReport = await runScheduledSync(
-      internalApp,
-      "d1-synthetic-cron-secret",
-    );
-    expect(secondReport.dividends).toEqual({ inserted: 0, skipped: 0, errors: [] });
-    const finalCounts = await readRowCounts(ctx.binding);
-    expect(finalCounts.transactions).toBe(1);
-    expect(finalCounts.priceHistory).toBe(1);
-    expect(finalCounts.fxRateHistory).toBe(1);
+    // Repeating the scheduled sync is idempotent (no duplicate rows)
+    await run();
+    const counts = await readRowCounts(ctx.binding);
+    expect(counts.transactions).toBe(1);
+    expect(counts.priceHistory).toBe(1);
+    // One PTAX rate, and today's USD spot rate for BRL.
+    expect(counts.fxRateHistory).toBe(2);
   });
 });

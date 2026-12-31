@@ -14,9 +14,10 @@ function filterByTimeRange<T extends { date: string }>(
   data: T[],
   range: TimeRange,
 ): T[] {
-  if (range === "Total" || data.length === 0) return data
+  const latest = data.at(-1)
+  if (range === "Total" || !latest) return data
 
-  const cutoff = new Date(`${data[data.length - 1].date}T00:00:00Z`)
+  const cutoff = new Date(`${latest.date}T00:00:00Z`)
   if (range === "YTD") cutoff.setUTCMonth(0, 1)
   else cutoff.setUTCFullYear(cutoff.getUTCFullYear() - YEARS_BACK[range])
 

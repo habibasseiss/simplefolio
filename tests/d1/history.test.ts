@@ -9,20 +9,23 @@ import { setTestDbResolver } from "@/data/db";
 import {
   findAllFxRates,
   findPtaxRate,
+  findUsdRates,
+  saveUsdRates,
   FxRateTable,
   loadPtaxRates,
   savePtaxRates,
   type FxRate,
   type StoredFxRateRow,
-} from "@/data/d1/fx-rates";
+} from "@/data/fx-rates";
 import {
   findAllPriceHistory,
+  findPriceCurrencies,
   findPrices,
   findStoredPriceStates,
   savePrices,
   type StoredPriceRow,
   type StoredPriceState,
-} from "@/data/d1/prices";
+} from "@/data/prices";
 import type * as FxRatesFacade from "@/data/fx-rates";
 import type * as PricesFacade from "@/data/prices";
 import { fxRateHistory, priceHistory } from "@/data/schema";
@@ -30,6 +33,7 @@ import { addDays } from "@/domain/dates";
 import type { Instrument, ProviderId } from "@/domain/instrument";
 import type { PricePoint } from "@/domain/portfolio/types";
 import { createLocalD1, type LocalD1Handle } from "./setup";
+import { defined } from "../../src/domain/required";
 
 type AssertExact<A, B> = [A] extends [B]
   ? [B] extends [A]
@@ -438,7 +442,7 @@ describe("D1 price history and PTAX repositories", () => {
     // Inject a SQLite constraint failure on row #15 (the first row of chunk 2)
     // so both the DELETE and chunk 1's INSERT execute before the abort.
     const replacementPoints = makeDailyPoints("2025-01-01", 25, 200, "USD");
-    const failingTimestamp = replacementPoints[14].date.getTime();
+    const failingTimestamp = replacementPoints[14]?.date.getTime();
     await handle.binding
       .prepare(
         `CREATE TRIGGER fail_second_price_chunk
@@ -459,15 +463,15 @@ describe("D1 price history and PTAX repositories", () => {
 
     // Must have submitted DELETE + every chunked INSERT together in one single DB.batch call.
     expect(spy.batches).toHaveLength(1);
-    expect(spy.batches[0].failed).toBe(true);
-    expect(spy.batches[0].statements).toHaveLength(3); // 1 DELETE + 2 INSERT chunks (14 + 11)
-    expect(spy.batches[0].statements[0].sql).toMatch(/^\s*delete\s+from\b/i);
-    expect(spy.batches[0].statements[0].paramCount).toBe(2);
-    expect(spy.batches[0].statements[1].sql).toMatch(/^\s*insert\s+into\b/i);
-    expect(spy.batches[0].statements[1].paramCount).toBe(14 * 7);
-    expect(spy.batches[0].statements[2].sql).toMatch(/^\s*insert\s+into\b/i);
-    expect(spy.batches[0].statements[2].paramCount).toBe(11 * 7);
-    for (const stmt of spy.batches[0].statements) {
+    expect(spy.batches[0]?.failed).toBe(true);
+    expect(spy.batches[0]?.statements).toHaveLength(3); // 1 DELETE + 2 INSERT chunks (14 + 11)
+    expect(spy.batches[0]?.statements[0]?.sql).toMatch(/^\s*delete\s+from\b/i);
+    expect(spy.batches[0]?.statements[0]?.paramCount).toBe(2);
+    expect(spy.batches[0]?.statements[1]?.sql).toMatch(/^\s*insert\s+into\b/i);
+    expect(spy.batches[0]?.statements[1]?.paramCount).toBe(14 * 7);
+    expect(spy.batches[0]?.statements[2]?.sql).toMatch(/^\s*insert\s+into\b/i);
+    expect(spy.batches[0]?.statements[2]?.paramCount).toBe(11 * 7);
+    for (const stmt of defined(spy.batches[0]?.statements)) {
       expect(stmt.paramCount).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
       expect(stmt.sql).not.toMatch(MANUAL_TX_PATTERN);
     }
@@ -482,8 +486,8 @@ describe("D1 price history and PTAX repositories", () => {
 
     const yahooStatesAfterFailure = await findStoredPriceStates("YAHOO");
     expect(yahooStatesAfterFailure.get("AAPL")).toEqual({
-      earliestDate: oldSeries[0].date,
-      latestDate: oldSeries[2].date,
+      earliestDate: oldSeries[0]?.date,
+      latestDate: oldSeries[2]?.date,
       needsReload: true,
     });
 
@@ -495,8 +499,8 @@ describe("D1 price history and PTAX repositories", () => {
     });
     expect(replacedCount).toBe(25);
     expect(spy.batches).toHaveLength(1);
-    expect(spy.batches[0].failed).toBe(false);
-    expect(spy.batches[0].statements).toHaveLength(3);
+    expect(spy.batches[0]?.failed).toBe(false);
+    expect(spy.batches[0]?.statements).toHaveLength(3);
 
     const pricesAfterSuccess = await findPrices([
       { symbol: "AAPL", instrumentProvider: "YAHOO" },
@@ -525,8 +529,8 @@ describe("D1 price history and PTAX repositories", () => {
 
     const statesAfterSuccess = await findStoredPriceStates("YAHOO");
     expect(statesAfterSuccess.get("AAPL")).toEqual({
-      earliestDate: replacementPoints[0].date,
-      latestDate: replacementPoints[24].date,
+      earliestDate: replacementPoints[0]?.date,
+      latestDate: replacementPoints[24]?.date,
       needsReload: false,
     });
   });
@@ -618,8 +622,8 @@ describe("D1 price history and PTAX repositories", () => {
     const written = await savePrices("SHARED", "YAHOO", incrementalInput);
     expect(written).toBe(17); // 1 (day1) + 16 unique extraDates
     expect(spy.batches).toHaveLength(1);
-    expect(spy.batches[0].statements).toHaveLength(2); // 14 + 3 rows
-    for (const stmt of spy.batches[0].statements) {
+    expect(spy.batches[0]?.statements).toHaveLength(2); // 14 + 3 rows
+    for (const stmt of defined(spy.batches[0]?.statements)) {
       expect(stmt.sql).toMatch(
         /on conflict\s*\((?:"price_history"\.)?"symbol",\s*(?:"price_history"\.)?"instrument_provider",\s*(?:"price_history"\.)?"date"\)\s*do update set/i,
       );
@@ -633,7 +637,7 @@ describe("D1 price history and PTAX repositories", () => {
           "SHARED",
           {
             earliestDate: day1,
-            latestDate: extraDates[extraDates.length - 1].date,
+            latestDate: extraDates[extraDates.length - 1]?.date,
             needsReload: false,
           },
         ],
@@ -686,9 +690,9 @@ describe("D1 price history and PTAX repositories", () => {
       currency: "USD",
       dividendAdjusted: false,
     });
-    expect(rawHistory[2].date.getTime()).toBe(day2.getTime());
-    expect(rawHistory[18].date.getTime()).toBe(
-      extraDates[extraDates.length - 1].date.getTime(),
+    expect(rawHistory[2]?.date.getTime()).toBe(day2.getTime());
+    expect(rawHistory[18]?.date.getTime()).toBe(
+      extraDates[extraDates.length - 1]?.date.getTime(),
     );
   });
 
@@ -827,8 +831,8 @@ describe("D1 price history and PTAX repositories", () => {
     const insertedCount = await savePtaxRates(inputWithDuplicate);
     expect(insertedCount).toBe(20);
     expect(spy.batches).toHaveLength(1);
-    expect(spy.batches[0].statements).toHaveLength(2); // 16 + 5 rows (96 + 30 params)
-    for (const stmt of spy.batches[0].statements) {
+    expect(spy.batches[0]?.statements).toHaveLength(2); // 16 + 5 rows (96 + 30 params)
+    for (const stmt of defined(spy.batches[0]?.statements)) {
       expect(stmt.sql).toMatch(
         /on conflict\s*\((?:"fx_rate_history"\.)?"date",\s*(?:"fx_rate_history"\.)?"currency",\s*(?:"fx_rate_history"\.)?"source"\)\s*do nothing/i,
       );
@@ -926,7 +930,7 @@ describe("D1 price history and PTAX repositories", () => {
     await savePtaxRates([
       {
         date: day0,
-        currency: currencies101[100],
+        currency: defined(currencies101[100]),
         buyRate: 3.14,
         sellRate: 3.15,
       },
@@ -935,7 +939,7 @@ describe("D1 price history and PTAX repositories", () => {
     spy.reset();
     const wideTable = await loadPtaxRates([
       ...currencies101,
-      currencies101[0],
+      defined(currencies101[0]),
       "USD",
     ]);
     // 102 unique currencies -> 99 (+1 source = 100 params) + 3 (+1 source = 4 params) = 2 queries.
@@ -946,7 +950,7 @@ describe("D1 price history and PTAX repositories", () => {
       expect(stmt.changes).toBe(0);
       expect(stmt.paramCount).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
     }
-    expect(wideTable.find(currencies101[100], day0)).toEqual({
+    expect(wideTable.find(defined(currencies101[100]), day0)).toEqual({
       buyRate: 3.14,
       sellRate: 3.15,
     });
@@ -965,15 +969,15 @@ describe("D1 price history and PTAX repositories", () => {
       buyRate: 4.9,
       sellRate: 4.95,
     });
-    expect(allFx[1].source).toBe("PTAX");
-    expect(allFx[1].currency).toBe(currencies101[100]);
+    expect(allFx[1]?.source).toBe("PTAX");
+    expect(allFx[1]?.currency).toBe(currencies101[100]);
     for (let i = 1; i < allFx.length; i++) {
       const prev = allFx[i - 1];
       const curr = allFx[i];
       const cmp =
-        prev.source.localeCompare(curr.source) ||
-        prev.currency.localeCompare(curr.currency) ||
-        prev.date.getTime() - curr.date.getTime();
+        defined(prev?.source).localeCompare(defined(curr?.source)) ||
+        defined(prev?.currency).localeCompare(defined(curr?.currency)) ||
+        defined(prev?.date.getTime()) - defined(curr?.date.getTime());
       expect(cmp).toBeLessThanOrEqual(0);
     }
   });
@@ -1017,7 +1021,7 @@ describe("D1 price history and PTAX repositories", () => {
            AND instrument_provider = 'TESOURO'
            AND date = ?`,
       )
-      .bind(oldSeries[0].date.getTime())
+      .bind(oldSeries[0]?.date.getTime())
       .run();
     expect(
       (await findStoredPriceStates("TESOURO")).get("SYNTH_TESOURO_2045")
@@ -1036,13 +1040,13 @@ describe("D1 price history and PTAX repositories", () => {
 
     const expectedInsertChunks = Math.ceil(SERIES_LENGTH / 14); // floor(100 / 7) = 14 rows/stmt
     expect(spy.batches).toHaveLength(1);
-    expect(spy.batches[0].failed).toBe(false);
-    expect(spy.batches[0].statements).toHaveLength(1 + expectedInsertChunks);
-    expect(spy.batches[0].statements[0].sql).toMatch(/^\s*delete\s+from\b/i);
-    expect(spy.batches[0].statements[0].paramCount).toBe(2);
+    expect(spy.batches[0]?.failed).toBe(false);
+    expect(spy.batches[0]?.statements).toHaveLength(1 + expectedInsertChunks);
+    expect(spy.batches[0]?.statements[0]?.sql).toMatch(/^\s*delete\s+from\b/i);
+    expect(spy.batches[0]?.statements[0]?.paramCount).toBe(2);
 
     let maxParamCount = 0;
-    for (const stmt of spy.batches[0].statements) {
+    for (const stmt of defined(spy.batches[0]?.statements)) {
       maxParamCount = Math.max(maxParamCount, stmt.paramCount);
       expect(stmt.paramCount).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
       expect(stmt.sql).not.toMatch(MANUAL_TX_PATTERN);
@@ -1058,16 +1062,16 @@ describe("D1 price history and PTAX repositories", () => {
     expect(points[0]).toEqual(newSeries[0]);
     expect(points[SERIES_LENGTH - 1]).toEqual(newSeries[SERIES_LENGTH - 1]);
     for (let i = 1; i < points.length; i++) {
-      expect(points[i].date.getTime()).toBeGreaterThan(
-        points[i - 1].date.getTime(),
+      expect(points[i]?.date.getTime()).toBeGreaterThan(
+        defined(points[i - 1]?.date.getTime()),
       );
     }
 
     expect(
       (await findStoredPriceStates("TESOURO")).get("SYNTH_TESOURO_2045"),
     ).toEqual({
-      earliestDate: newSeries[0].date,
-      latestDate: newSeries[SERIES_LENGTH - 1].date,
+      earliestDate: newSeries[0]?.date,
+      latestDate: newSeries[SERIES_LENGTH - 1]?.date,
       needsReload: false,
     });
     expect(
@@ -1116,5 +1120,29 @@ describe("D1 price history and PTAX repositories", () => {
     ).rejects.toThrow(RangeError);
     expect(spy.batches).toHaveLength(0);
     expect(spy.recorded).toHaveLength(0);
+  });
+
+  it("lists every currency that a price is stored in", async () => {
+    await openLocalD1({ migrate: true, seed: false, bindGlobal: true });
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const point = (iso: string, close: number, currency = "USD") => ({ date: day(iso), close, currency });
+    await savePrices("AAA", "YAHOO", [point("2025-01-06", 1), point("2025-01-13", 2, "EUR")]);
+    await savePrices("BBB", "TESOURO", [point("2025-01-06", 4, "BRL")]);
+
+    expect((await findPriceCurrencies()).sort()).toEqual(["BRL", "EUR", "USD"]);
+  });
+
+  it("keeps the day's spot rates apart from PTAX and lets the latest sync win", async () => {
+    await openLocalD1({ migrate: true, seed: false, bindGlobal: true });
+    const today = new Date("2025-01-10T15:00:00.000Z");
+    const midnight = new Date("2025-01-10T00:00:00.000Z");
+    await savePtaxRates([{ date: midnight, currency: "BRL", buyRate: 6, sellRate: 6.1 }]);
+    await saveUsdRates(new Map([["BRL", 5]]), today);
+    await saveUsdRates(new Map([["BRL", 5.5]]), today);
+
+    expect(await findUsdRates(["BRL", "EUR"], today)).toEqual(new Map([["BRL", 5.5]]));
+    expect(await findUsdRates(["BRL"], new Date("2025-01-11T00:00:00.000Z"))).toEqual(new Map());
+    expect(await findPtaxRate("BRL", midnight)).toEqual({ buyRate: 6, sellRate: 6.1 });
+    expect((await loadPtaxRates(["BRL"])).find("BRL", midnight)).toEqual({ buyRate: 6, sellRate: 6.1 });
   });
 });

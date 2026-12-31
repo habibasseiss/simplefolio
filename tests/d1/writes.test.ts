@@ -67,6 +67,7 @@ vi.mock("@/integrations/yahoo", () => ({
 }));
 
 import { fetchDividends, fetchSymbolInfo } from "@/integrations/yahoo";
+import { defined } from "../../src/domain/required";
 
 type AssertExact<A, B> = [A] extends [B]
   ? [B] extends [A]
@@ -535,8 +536,8 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     );
     expect(await createTransactions(bulkRows)).toBe(12);
     expect(batches).toHaveLength(1);
-    expect(batches[0].sqls).toHaveLength(3);
-    expect(batches[0].maxParams).toBeLessThanOrEqual(100);
+    expect(batches[0]?.sqls).toHaveLength(3);
+    expect(batches[0]?.maxParams).toBeLessThanOrEqual(100);
 
     // Atomic rollback across multi-chunk createTransactions when chunk 2 fails.
     await expect(
@@ -587,13 +588,13 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
 
     const [tx] = await findTransactions("user-1", { symbol: "MSFT" });
     const [otherUserTx] = await findTransactions("user-2", { symbol: "MSFT" });
-    const originalCreatedAt = tx.createdAt.getTime();
+    const originalCreatedAt = tx?.createdAt.getTime();
 
     await new Promise((resolve) => setTimeout(resolve, 15));
 
     // Omitting nullable fields & booleans must keep stored values intact.
-    await updateTransaction(tx.id, { quantity: 12 });
-    const afterPartial = await findTransactionById(tx.id, "user-1");
+    await updateTransaction(defined(tx?.id), { quantity: 12 });
+    const afterPartial = await findTransactionById(defined(tx?.id), "user-1");
     expect(afterPartial).toMatchObject({
       quantity: 12,
       purchaseRate: 6.5,
@@ -605,17 +606,17 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     });
     expect(afterPartial!.createdAt.getTime()).toBe(originalCreatedAt);
     expect(afterPartial!.updatedAt.getTime()).toBeGreaterThan(
-      originalCreatedAt,
+      defined(originalCreatedAt),
     );
 
     // Explicitly passing null clears nullable columns including fxSnapshots.
-    await updateTransaction(tx.id, {
+    await updateTransaction(defined(tx?.id), {
       accountId: user1Acc2.id,
       purchaseRate: null,
       nraTax: null,
       fxSnapshots: null,
     });
-    const afterClear = await findTransactionById(tx.id, "user-1");
+    const afterClear = await findTransactionById(defined(tx?.id), "user-1");
     expect(afterClear).toMatchObject({
       accountId: user1Acc2.id,
       purchaseRate: null,
@@ -635,14 +636,14 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
 
     // Cross-user service-level scope rejects editing/deleting another user's row.
     expect(
-      await updateTransactionService("user-1", otherUserTx.id, null, {
+      await updateTransactionService("user-1", defined(otherUserTx?.id), null, {
         quantity: 1,
       }),
     ).toEqual({ error: "Transaction not found" });
     expect(
-      await deleteTransactionService("user-1", otherUserTx.id),
+      await deleteTransactionService("user-1", defined(otherUserTx?.id)),
     ).toEqual({ error: "Transaction not found" });
-    expect((await findTransactionById(otherUserTx.id, "user-2"))?.quantity).toBe(
+    expect((await findTransactionById(defined(otherUserTx?.id), "user-2"))?.quantity).toBe(
       99,
     );
 
@@ -678,8 +679,8 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     );
     expect(updatedCount).toBe(105);
     expect(batches).toHaveLength(1);
-    expect(batches[0].sqls).toHaveLength(2);
-    expect(batches[0].maxParams).toBeLessThanOrEqual(100);
+    expect(batches[0]?.sqls).toHaveLength(2);
+    expect(batches[0]?.maxParams).toBeLessThanOrEqual(100);
 
     const afterSnap = await findTransactions("user-1", { symbol: "SNAP_BULK" });
     for (const row of afterSnap) {
@@ -688,13 +689,13 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     }
     // Untouched user-2 transaction still has its original snapshot.
     expect(
-      (await findTransactionById(otherUserTx.id, "user-2"))?.fxSnapshots,
+      (await findTransactionById(defined(otherUserTx?.id), "user-2"))?.fxSnapshots,
     ).toEqual(initialSnap);
 
     // deleteTransaction deletes only the target row.
-    await deleteTransaction(tx.id);
-    expect(await findTransactionById(tx.id, "user-1")).toBeNull();
-    expect(await findTransactionById(otherUserTx.id, "user-2")).not.toBeNull();
+    await deleteTransaction(defined(tx?.id));
+    expect(await findTransactionById(defined(tx?.id), "user-1")).toBeNull();
+    expect(await findTransactionById(defined(otherUserTx?.id), "user-2")).not.toBeNull();
   });
 
   it("resolves account IDs and commits newly created accounts with transactions atomically, keeping remote metadata lookups outside the batch", async () => {
@@ -742,7 +743,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
       newAccounts,
       transactions: [
         makeTx(existingAccount.id, { symbol: "VT", quantity: 1 }),
-        makeTx(newAccounts[0].id, { symbol: "VWCE.DE", quantity: 2 }),
+        makeTx(defined(newAccounts[0]?.id), { symbol: "VWCE.DE", quantity: 2 }),
       ],
     });
     expect(inserted).toBe(2);
@@ -1087,7 +1088,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
       });
 
       const afterCorrectionSync = await importDividends("user-gap", "VT");
-      expect(afterCorrectionSync).toEqual({ inserted: 0, skipped: 4 });
+      expect(afterCorrectionSync).toEqual({ status: "ok", inserted: 0, skipped: 4 });
       const accBJuneAfter = await findTransactionById(accBJune.id, "user-gap");
       expect(accBJuneAfter).toMatchObject({
         unitPrice: 1.07,
@@ -1173,7 +1174,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     ]);
 
     const afterManual = await importDividends("user-same-day", "VT");
-    expect(afterManual).toEqual({ inserted: 0, skipped: 4 });
+    expect(afterManual).toEqual({ status: "ok", inserted: 0, skipped: 4 });
 
     // 3. Same-day equal-amount payouts WITH distinct provider eventIds import once, rerun cleanly,
     //    preserve value corrections, and recover cleanly if one is deleted.
@@ -1187,10 +1188,10 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     );
 
     const firstIdRun = await importDividends("user-same-day", "VT");
-    expect(firstIdRun).toEqual({ inserted: 2, skipped: 4 });
+    expect(firstIdRun).toEqual({ status: "ok", inserted: 2, skipped: 4 });
 
     const secondIdRun = await importDividends("user-same-day", "VT");
-    expect(secondIdRun).toEqual({ inserted: 0, skipped: 6 });
+    expect(secondIdRun).toEqual({ status: "ok", inserted: 0, skipped: 6 });
 
     // Edit one distinct-ID payout (value correction) and delete the other:
     // next sync must preserve the edited one and restore only the deleted one.
@@ -1200,14 +1201,14 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
       (tx) => tx.type === "DIVIDEND" && toIsoDate(tx.date) === "2025-03-15",
     );
     expect(marchDivs).toHaveLength(2);
-    await updateTransaction(marchDivs[0].id, {
+    await updateTransaction(defined(marchDivs[0]?.id), {
       unitPrice: 0.79,
       notes: "Adjusted regular payout",
     });
-    await deleteTransaction(marchDivs[1].id);
+    await deleteTransaction(defined(marchDivs[1]?.id));
 
     const recoverOneIdRun = await importDividends("user-same-day", "VT");
-    expect(recoverOneIdRun).toEqual({ inserted: 1, skipped: 5 });
+    expect(recoverOneIdRun).toEqual({ status: "ok", inserted: 1, skipped: 5 });
 
     const marchDivsAfter = (
       await findTransactions("user-same-day", { symbol: "VT" })
@@ -1389,7 +1390,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     const [imported] = await findTransactions("user-1", { symbol: "VT" });
 
     // Editing amount/tax/notes preserves the claim so sync will not duplicate over the user's correction.
-    await updateTransaction(imported.id, {
+    await updateTransaction(defined(imported?.id), {
       unitPrice: 1.52,
       nraTax: 0.3,
       notes: "Corrected broker amount",
@@ -1403,7 +1404,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     expect(await saveDividendEvent(eventKey, [payoutRow])).toBe(false);
 
     // Deleting the imported payout cascades and removes the claim so re-import is NOT permanently blocked.
-    await deleteTransaction(imported.id);
+    await deleteTransaction(defined(imported?.id));
     expect(
       await db
         .select()
@@ -1414,7 +1415,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
 
     // Moving the imported payout to another account (identity change) releases the old claim atomically.
     const [reimported] = await findTransactions("user-1", { symbol: "VT" });
-    await updateTransaction(reimported.id, { accountId: accB.id });
+    await updateTransaction(defined(reimported?.id), { accountId: accB.id });
     expect(
       await db
         .select()
@@ -1578,7 +1579,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     );
 
     const first = await importDividends("user-date-edit", "VT");
-    expect(first).toEqual({ inserted: 1, skipped: 0 });
+    expect(first).toEqual({ status: "ok", inserted: 1, skipped: 0 });
     expect(await db.select().from(dividendImportEvents)).toHaveLength(1);
 
     const getVtRows = () =>
@@ -1589,7 +1590,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     // 1. Date-only correction on the dividend keeps the claim and skips cleanly on re-sync (no duplicate dividend or DRIP).
     await updateTransaction(importedDiv.id, { date: day("2024-03-22") });
     expect(await db.select().from(dividendImportEvents)).toHaveLength(1);
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 1,
     });
@@ -1598,7 +1599,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
 
     // Also moving the DRIP buy to the payment date still avoids duplicating dividend or DRIP on re-sync.
     await updateTransaction(importedDrip.id, { date: day("2024-03-22") });
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 1,
     });
@@ -1609,7 +1610,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     await deleteTransaction(importedDrip.id);
     await deleteTransaction(importedDiv.id);
     expect(await db.select().from(dividendImportEvents)).toEqual([]);
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 0,
     });
@@ -1618,7 +1619,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     const afterRestore1 = (await getVtRows()).find((tx) => tx.type === "DIVIDEND")!;
     await updateTransaction(afterRestore1.id, { symbol: "VTI" });
     expect(await db.select().from(dividendImportEvents)).toEqual([]);
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 0,
     });
@@ -1627,7 +1628,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     const afterRestore2 = (await getVtRows()).find((tx) => tx.type === "DIVIDEND")!;
     await updateTransaction(afterRestore2.id, { type: "BUY" });
     expect(await db.select().from(dividendImportEvents)).toEqual([]);
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 0,
     });
@@ -1636,7 +1637,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     const afterRestore3 = (await getVtRows()).find((tx) => tx.type === "DIVIDEND")!;
     await updateTransaction(afterRestore3.id, { accountId: accB.id });
     expect(await db.select().from(dividendImportEvents)).toEqual([]);
-    expect(await importDividends("user-date-edit", "VT")).toEqual({
+    expect(await importDividends("user-date-edit", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 1,
     });
@@ -1847,7 +1848,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     );
 
     // 1. Import Mar 15 ($0.50), then move dividend and DRIP to Mar 22.
-    expect(await importDividends("user-revise", "VT")).toEqual({
+    expect(await importDividends("user-revise", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 0,
     });
@@ -1861,7 +1862,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     await updateTransaction(marDrip.id, { date: day("2024-03-22") });
 
     // Same feed still skips cleanly.
-    expect(await importDividends("user-revise", "VT")).toEqual({
+    expect(await importDividends("user-revise", "VT")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 1,
     });
@@ -1869,8 +1870,8 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     // 2. Provider revises Mar 15 amount ($0.50 -> $0.25): must NOT add a second dividend or second DRIP.
     feed = [{ exDate: day("2024-03-15"), amount: 0.25 }];
     const afterRevision = await importDividends("user-revise", "VT");
-    expect(afterRevision).toEqual({ inserted: 0, skipped: 1 });
-    expect(await importDividends("user-revise", "VT")).toEqual({
+    expect(afterRevision).toEqual({ status: "ok", inserted: 0, skipped: 1 });
+    expect(await importDividends("user-revise", "VT")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 1,
     });
@@ -1893,7 +1894,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
         reinvestDividends: false,
       }),
     ]);
-    expect(await importDividends("user-revise", "VT")).toEqual({
+    expect(await importDividends("user-revise", "VT")).toEqual({ status: "ok",
       inserted: 1,
       skipped: 1,
     });
@@ -1914,7 +1915,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
       { exDate: day("2024-06-15"), amount: 0.5 },
       { exDate: day("2024-06-15"), amount: 1.25 },
     ];
-    expect(await importDividends("user-revise", "VT")).toEqual({
+    expect(await importDividends("user-revise", "VT")).toEqual({ status: "ok",
       inserted: 4,
       skipped: 2,
     });
@@ -1968,19 +1969,19 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
       const source = symbol === "VTI" ? vtiFeed : feed;
       return source.filter((item) => !from || item.exDate >= from);
     });
-    expect(await importDividends("user-revise", "VTI")).toEqual({
+    expect(await importDividends("user-revise", "VTI")).toEqual({ status: "ok",
       inserted: 2,
       skipped: 0,
     });
     const vtiDivs = (
       await findTransactions("user-revise", { accountId: accC.id, symbol: "VTI" })
     ).filter((tx) => tx.type === "DIVIDEND");
-    await updateTransaction(vtiDivs[0].id, { date: day("2024-06-22") });
+    await updateTransaction(defined(vtiDivs[0]?.id), { date: day("2024-06-22") });
     vtiFeed = [
       { exDate: day("2024-06-15"), amount: 0.25, eventId: "vti-reg" },
       { exDate: day("2024-06-15"), amount: 0.5, eventId: "vti-spec" },
     ];
-    expect(await importDividends("user-revise", "VTI")).toEqual({
+    expect(await importDividends("user-revise", "VTI")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 2,
     });
@@ -2093,7 +2094,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     ).toMatchObject({ quantity: 12, unitPrice: 10, isDrip: true });
 
     // Rerun adds nothing.
-    expect(await importDividends("user-partial-pay", "VT")).toEqual({
+    expect(await importDividends("user-partial-pay", "VT")).toEqual({ status: "ok",
       inserted: 0,
       skipped: 3,
     });
@@ -2148,7 +2149,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
         rows.find((tx) => tx.isDrip && toIsoDate(tx.date) === "2024-09-01"),
       ).toMatchObject({ quantity: 12, unitPrice: 10, isDrip: true });
 
-      expect(await importDividends(userId, "VT")).toEqual({
+      expect(await importDividends(userId, "VT")).toEqual({ status: "ok",
         inserted: 0,
         skipped: 3,
       });
@@ -2244,7 +2245,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     // 1. createAccountAction creates the default user and account on a fresh D1 DB.
     await expect(
       createAccountAction(
-        {},
+        { ok: true },
         toForm({ name: "Action Broker", currency: "USD" }),
       ),
     ).rejects.toThrow(/redirect:\/accounts\//);
@@ -2258,17 +2259,17 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     // 2. updateAccountAction updates the account.
     await expect(
       updateAccountAction(
-        createdAccount.id,
-        {},
+        defined(createdAccount?.id),
+        { ok: true },
         toForm({ name: "Action Broker Updated", currency: "USD" }),
       ),
-    ).rejects.toThrow(`redirect:/accounts/${createdAccount.id}`);
+    ).rejects.toThrow(`redirect:/accounts/${createdAccount?.id}`);
 
     // 3. createTransactionAction stores the transaction + PTAX snapshot from local D1.
     await expect(
       createTransactionAction(
-        createdAccount.id,
-        {},
+        defined(createdAccount?.id),
+        { ok: true },
         toForm({
           type: "BUY",
           symbol: "acme",
@@ -2278,7 +2279,7 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
           fee: "0",
         }),
       ),
-    ).rejects.toThrow(`redirect:/accounts/${createdAccount.id}`);
+    ).rejects.toThrow(`redirect:/accounts/${createdAccount?.id}`);
 
     const [createdTx] = await findTransactions("default", { symbol: "ACME" });
     expect(createdTx).toMatchObject({
@@ -2290,10 +2291,10 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     // 4. updateTransactionAction refreshes PTAX snapshot when date changes.
     await expect(
       updateTransactionAction(
-        createdTx.id,
-        {},
+        defined(createdTx?.id),
+        { ok: true },
         toForm({
-          accountId: createdAccount.id,
+          accountId: defined(createdAccount?.id),
           type: "BUY",
           symbol: "ACME",
           date: "2025-01-02",
@@ -2302,9 +2303,9 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
           fee: "0",
         }),
       ),
-    ).rejects.toThrow(`redirect:/accounts/${createdAccount.id}`);
+    ).rejects.toThrow(`redirect:/accounts/${createdAccount?.id}`);
 
-    const updatedTx = await findTransactionById(createdTx.id, "default");
+    const updatedTx = await findTransactionById(defined(createdTx?.id), "default");
     expect(updatedTx).toMatchObject({
       quantity: 12,
       fxSnapshots: { "USD/BRL": { source: "PTAX", buy: 5.2, sell: 5.3 } },
@@ -2322,12 +2323,12 @@ describe("D1 transaction writes and retry-safe dividend imports", () => {
     expect(importRes).toMatchObject({ imported: 2, failed: 0 });
 
     // 6. deleteTransactionAction & deleteAccountAction clean up cleanly.
-    await expect(deleteTransactionAction(createdTx.id)).rejects.toThrow(
-      `redirect:/accounts/${createdAccount.id}`,
+    await expect(deleteTransactionAction(defined(createdTx?.id))).rejects.toThrow(
+      `redirect:/accounts/${createdAccount?.id}`,
     );
-    expect(await findTransactionById(createdTx.id, "default")).toBeNull();
+    expect(await findTransactionById(defined(createdTx?.id), "default")).toBeNull();
 
-    await expect(deleteAccountAction(createdAccount.id)).rejects.toThrow(
+    await expect(deleteAccountAction(defined(createdAccount?.id))).rejects.toThrow(
       "redirect:/accounts",
     );
     expect(await findAccounts("default")).toEqual([]);

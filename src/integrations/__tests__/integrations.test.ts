@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { toWeeklyPrices } from "../tesouro/provider";
+import { toWeeklyPrices } from "../tesouro/csv";
 import { fetchDividends, fetchUsdRate, yahooPrices } from "../yahoo";
 
 const yahoo = vi.hoisted(() => ({ chart: vi.fn(), quote: vi.fn() }));

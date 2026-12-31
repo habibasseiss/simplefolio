@@ -1,21 +1,20 @@
 "use client";
 
 import type { ActionResult } from "@/actions/types";
-import {
-  AccountField,
-  FormError,
-  FormField,
-  NativeSelect,
-  toDateInputValue,
-} from "@/components/form-field";
+import { FormField, NativeSelect } from "@/components/form-field";
 import {
   type BondResult,
   TesouroBondCombobox,
 } from "@/components/tesouro-bond-combobox";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  DateField,
+  feeLabel,
+  NumberField,
+  TransactionFormShell,
+} from "@/components/transaction-form-shell";
 import { tickerToBondName } from "@/domain/tesouro/tesouro.schema";
-import { useActionState, useState } from "react";
+import { useFormAction } from "@/hooks/use-form-action";
+import { useState } from "react";
 
 interface TesouroBondTransactionFormProps {
   action: (prev: ActionResult, formData: FormData) => Promise<ActionResult>;
@@ -46,26 +45,27 @@ interface TesouroBondTransactionFormProps {
  */
 export function TesouroBondTransactionForm({
   action,
-  defaultValues,
+  defaultValues = {},
   accounts,
   defaultAccountId,
-  submitLabel = "Save",
+  submitLabel,
 }: TesouroBondTransactionFormProps) {
-  const [state, formAction, isPending] = useActionState(action, {});
-  const errors = state.fieldErrors;
+  const form = useFormAction(action);
+  const { errors } = form;
 
   const [selectedType, setSelectedType] = useState<"BUY" | "SELL">(
-    defaultValues?.type ?? "BUY",
+    defaultValues.type ?? "BUY",
   );
+  // PU and rate are controlled, so that selecting a bond can fill them in.
   const [unitPrice, setUnitPrice] = useState<string>(
-    defaultValues?.unitPrice?.toString() ?? "",
+    defaultValues.unitPrice?.toString() ?? "",
   );
   const [purchaseRate, setPurchaseRate] = useState<string>(
-    defaultValues?.purchaseRate?.toString() ?? "",
+    defaultValues.purchaseRate?.toString() ?? "",
   );
 
   // Derive the human-readable bond name from the stored ticker
-  const defaultBondTitle = defaultValues?.symbol
+  const defaultBondTitle = defaultValues.symbol
     ? tickerToBondName(defaultValues.symbol)
     : undefined;
 
@@ -76,128 +76,117 @@ export function TesouroBondTransactionForm({
   }
 
   return (
-    <form action={formAction} className="flex flex-col gap-6">
-      <AccountField
-        accounts={accounts}
-        defaultAccountId={defaultAccountId}
-        errors={errors?.accountId}
+    <TransactionFormShell
+      form={form}
+      accounts={accounts}
+      defaultAccountId={defaultAccountId}
+      defaultNotes={defaultValues.notes}
+      submitLabel={submitLabel}
+    >
+      <TypeField
+        value={selectedType}
+        onChange={setSelectedType}
+        errors={errors.type}
       />
 
-      <FormField id="type" label="Type" errors={errors?.type}>
-        <NativeSelect
-          id="type"
-          name="type"
-          value={selectedType}
-          onChange={(e) => setSelectedType(e.target.value as "BUY" | "SELL")}
-        >
-          <option value="BUY">Buy</option>
-          <option value="SELL">Sell</option>
-        </NativeSelect>
-      </FormField>
-
-      <FormField id="bondName-display" label="Bond" errors={errors?.bondName}>
+      <FormField id="bondName-display" label="Bond" errors={errors.bondName}>
         <TesouroBondCombobox
           defaultValue={defaultBondTitle}
           onBondSelect={handleBondSelect}
         />
       </FormField>
 
-      <FormField id="date" label="Date" errors={errors?.date}>
-        <Input
-          id="date"
-          name="date"
-          type="date"
-          defaultValue={toDateInputValue(defaultValues?.date)}
-          required
-        />
-      </FormField>
+      <DateField defaultValue={defaultValues.date} errors={errors.date} />
 
-      <div className="grid grid-cols-2 gap-4">
-        <FormField
-          id="quantity"
-          label="Quantity (units)"
-          errors={errors?.quantity}
-        >
-          <Input
-            id="quantity"
-            name="quantity"
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.01"
-            defaultValue={defaultValues?.quantity}
-            required
-          />
-        </FormField>
+      <AmountFields
+        defaultQuantity={defaultValues.quantity}
+        unitPrice={unitPrice}
+        onUnitPrice={setUnitPrice}
+        errors={errors}
+      />
 
-        <FormField
-          id="unitPrice"
-          label="Unit Price (BRL)"
-          errors={errors?.unitPrice}
-        >
-          <Input
-            id="unitPrice"
-            name="unitPrice"
-            type="number"
-            step="0.01"
-            min="0"
-            placeholder="0.00"
-            value={unitPrice}
-            onChange={(e) => setUnitPrice(e.target.value)}
-            required
-          />
-        </FormField>
-      </div>
-
-      <FormField
+      <NumberField
         id="purchaseRate"
         label="Rate at Purchase — Taxa (optional)"
-        errors={errors?.purchaseRate}
-      >
-        <Input
-          id="purchaseRate"
-          name="purchaseRate"
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="e.g. 6.1200"
-          value={purchaseRate}
-          onChange={(e) => setPurchaseRate(e.target.value)}
-        />
-      </FormField>
+        errors={errors.purchaseRate}
+        step="0.0001"
+        min="0"
+        placeholder="e.g. 6.1200"
+        value={purchaseRate}
+        onChange={(e) => setPurchaseRate(e.target.value)}
+      />
 
-      <FormField
+      <NumberField
         id="fee"
-        label={
-          selectedType === "SELL" ? "Fee / Tax (optional)" : "Fee (optional)"
-        }
-        errors={errors?.fee}
+        label={feeLabel(selectedType)}
+        errors={errors.fee}
+        step="0.01"
+        min="0"
+        placeholder="0.00"
+        defaultValue={defaultValues.fee ?? 0}
+      />
+    </TransactionFormShell>
+  );
+}
+
+function TypeField({
+  value,
+  onChange,
+  errors,
+}: {
+  value: "BUY" | "SELL";
+  onChange: (value: "BUY" | "SELL") => void;
+  errors?: string[];
+}) {
+  return (
+    <FormField id="type" label="Type" errors={errors}>
+      <NativeSelect
+        id="type"
+        name="type"
+        value={value}
+        onChange={(e) => onChange(e.target.value as "BUY" | "SELL")}
       >
-        <Input
-          id="fee"
-          name="fee"
-          type="number"
-          step="0.01"
-          min="0"
-          placeholder="0.00"
-          defaultValue={defaultValues?.fee ?? 0}
-        />
-      </FormField>
+        <option value="BUY">Buy</option>
+        <option value="SELL">Sell</option>
+      </NativeSelect>
+    </FormField>
+  );
+}
 
-      <FormField id="notes" label="Notes (optional)" errors={errors?.notes}>
-        <Input
-          id="notes"
-          name="notes"
-          placeholder="Any additional notes"
-          defaultValue={defaultValues?.notes ?? ""}
-        />
-      </FormField>
-
-      <FormError message={state.error} />
-
-      <Button type="submit" disabled={isPending} className="w-fit">
-        {isPending ? "Saving…" : submitLabel}
-      </Button>
-    </form>
+function AmountFields({
+  defaultQuantity,
+  unitPrice,
+  onUnitPrice,
+  errors,
+}: {
+  defaultQuantity?: number;
+  unitPrice: string;
+  onUnitPrice: (value: string) => void;
+  errors: ReturnType<typeof useFormAction>["errors"];
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-4">
+      <NumberField
+        id="quantity"
+        label="Quantity (units)"
+        errors={errors.quantity}
+        step="0.01"
+        min="0.01"
+        placeholder="0.01"
+        defaultValue={defaultQuantity}
+        required
+      />
+      <NumberField
+        id="unitPrice"
+        label="Unit Price (BRL)"
+        errors={errors.unitPrice}
+        step="0.01"
+        min="0"
+        placeholder="0.00"
+        value={unitPrice}
+        onChange={(e) => onUnitPrice(e.target.value)}
+        required
+      />
+    </div>
   );
 }

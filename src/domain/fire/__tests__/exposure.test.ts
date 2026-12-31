@@ -42,8 +42,8 @@ describe("annual return history", () => {
       2025,
     )
     expect(history.map((row) => row.year)).toEqual([2023, 2024])
-    expect(history[0].returnPct).toBeCloseTo(20)
-    expect(history[1].returnPct).toBeCloseTo(-25)
+    expect(history[0]?.returnPct).toBeCloseTo(20)
+    expect(history[1]?.returnPct).toBeCloseTo(-25)
   })
   it("does not join returns across gaps in price history", () => {
     const history = annualHistory(

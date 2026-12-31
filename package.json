@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "knip": "knip",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -25,8 +26,7 @@
     "deploy:staging": "jiti scripts/deploy.ts --env staging",
     "deploy:production": "jiti scripts/deploy.ts --env production",
     "backup:d1": "jiti scripts/backup-d1.ts",
-    "restore:d1": "jiti scripts/restore-d1.ts",
-    "rollback:tesouro": "jiti scripts/rollback-tesouro.ts"
+    "restore:d1": "jiti scripts/restore-d1.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.21.2",
@@ -61,8 +61,10 @@
     "drizzle-kit": "0.31.11",
     "eslint": "^9.39.4",
     "eslint-config-next": "16.5.3",
+    "eslint-plugin-boundaries": "^7.4.5",
     "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
+    "knip": "^5.88.1",
     "shadcn": "^4.7.0",
     "tailwindcss": "^4.2.2",
     "typescript": "^5.9.3",

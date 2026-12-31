@@ -1,6 +1,6 @@
 "use server";
 
-import type { ActionResult } from "@/actions/types";
+import { type ActionResult, invalidInput } from "@/actions/types";
 import { getCurrentUserId } from "@/data/user";
 import {
   bondNameToTicker,
@@ -20,7 +20,7 @@ export async function createTesouroTransactionAction(
     Object.fromEntries(formData),
   );
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const accountId = (formData.get("accountId") as string) || routeAccountId;
@@ -50,7 +50,7 @@ export async function updateTesouroTransactionAction(
     Object.fromEntries(formData),
   );
   if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+    return invalidInput(parsed.error);
   }
 
   const { bondName, ...fields } = parsed.data;
@@ -61,7 +61,7 @@ export async function updateTesouroTransactionAction(
     { ...fields, symbol: bondName && bondNameToTicker(bondName) },
     { symbolName: bondName },
   );
-  if ("error" in result) return result;
+  if ("error" in result) return { ok: false, error: result.error };
 
   revalidatePath(`/accounts/${result.accountId}`);
   revalidatePath(`/accounts/${result.previousAccountId}`);

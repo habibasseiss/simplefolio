@@ -4,14 +4,13 @@ import { findTradedInstruments } from "@/data/transactions";
 import type { ProviderId } from "@/domain/instrument";
 import { PRICE_PROVIDERS } from "@/integrations/price-providers";
 import { syncPrices } from "../prices";
+import { syncTesouroQuotes } from "../tesouro";
 
 vi.mock("@/data/prices");
 vi.mock("@/data/transactions");
+vi.mock("../tesouro");
 vi.mock("@/integrations/price-providers", () => ({
-  PRICE_PROVIDERS: {
-    YAHOO: { fetchPrices: vi.fn() },
-    TESOURO: { fetchPrices: vi.fn() },
-  },
+  PRICE_PROVIDERS: { YAHOO: { fetchPrices: vi.fn() } },
 }));
 
 const firstTradeDate = new Date("2024-01-10");
@@ -19,7 +18,6 @@ const earliestDate = new Date("2020-01-01");
 const latestDate = new Date("2024-06-10");
 const point = { date: latestDate, close: 10, currency: "USD" };
 const yahooFetch = vi.mocked(PRICE_PROVIDERS.YAHOO.fetchPrices);
-const tesouroFetch = vi.mocked(PRICE_PROVIDERS.TESOURO.fetchPrices);
 
 const traded = (symbol: string, instrumentProvider: ProviderId = "YAHOO") => ({
   symbol,
@@ -35,18 +33,18 @@ beforeEach(() => {
   vi.mocked(findStoredPriceStates).mockResolvedValue(new Map());
   vi.mocked(savePrices).mockImplementation(async (_s, _p, points) => points.length);
   yahooFetch.mockResolvedValue([point]);
-  tesouroFetch.mockResolvedValue([point, point]);
+  vi.mocked(syncTesouroQuotes).mockResolvedValue({ synced: 0, errors: [] });
 });
 
 describe("syncPrices", () => {
-  it("loads the full history through each instrument's own provider", async () => {
+  it("loads quoted instruments one by one and leaves bonds to the Tesouro sync", async () => {
     vi.mocked(findTradedInstruments).mockResolvedValue([
       traded("VT"),
       traded("BOND", "TESOURO"),
     ]);
-    expect(await syncPrices("u")).toEqual({ synced: 3, errors: [] });
+    expect(await syncPrices("u")).toEqual({ synced: 1, errors: [] });
     expect(yahooFetch).toHaveBeenCalledWith("VT", firstTradeDate);
-    expect(tesouroFetch).toHaveBeenCalledWith("BOND", firstTradeDate);
+    expect(yahooFetch).toHaveBeenCalledOnce();
   });
 
   it("refetches only the last week when prices are stored", async () => {
@@ -106,26 +104,16 @@ describe("syncPrices", () => {
     expect(console.error).toHaveBeenCalled();
   });
 
-  it("surfaces stale provider freshness warnings without discarding synced points", async () => {
-    vi.mocked(findTradedInstruments).mockResolvedValue([
-      traded("TESOURO_SELIC_2029", "TESOURO"),
-    ]);
-    PRICE_PROVIDERS.TESOURO.getFreshnessWarning = vi
-      .fn()
-      .mockResolvedValue(
-        "Tesouro Direto data is stale (latest quote date: 2025-11-28; expected at least 2025-12-02).",
-      );
-    try {
-      expect(await syncPrices("u", "TESOURO")).toEqual({
-        synced: 2,
-        errors: [],
-        warnings: [
-          "Tesouro Direto data is stale (latest quote date: 2025-11-28; expected at least 2025-12-02).",
-        ],
-      });
-    } finally {
-      delete PRICE_PROVIDERS.TESOURO.getFreshnessWarning;
-    }
+  it("refreshes Tesouro quotes even when no bond is held, and keeps their warnings", async () => {
+    vi.mocked(findTradedInstruments).mockResolvedValue([traded("VT")]);
+    vi.mocked(syncTesouroQuotes).mockResolvedValue({
+      synced: 2,
+      errors: [],
+      warnings: ["stale"],
+    });
+    expect(await syncPrices("u")).toEqual({ synced: 3, errors: [], warnings: ["stale"] });
+    await syncPrices("u", "YAHOO");
+    expect(syncTesouroQuotes).toHaveBeenCalledExactlyOnceWith("u");
   });
 
   it("logs only safe allowlisted diagnostics on price sync failure without leaking raw Drizzle errors or symbols", async () => {

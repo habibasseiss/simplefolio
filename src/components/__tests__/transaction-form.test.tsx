@@ -56,7 +56,7 @@ describe('TransactionForm', () => {
     await user.click(screen.getByRole('button', { name: /Save/i }));
     
     expect(mockAction).toHaveBeenCalled();
-    const formData = mockAction.mock.calls[0][1] as FormData;
+    const formData = mockAction.mock.calls[0]?.[1] as FormData;
     expect(formData.get('type')).toBe('BUY');
     expect(formData.get('symbol')).toBe('TSLA');
     expect(formData.get('quantity')).toBe('5');

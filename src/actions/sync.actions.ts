@@ -12,8 +12,11 @@ export async function syncAllAction() {
   return report;
 }
 
+/** A manual bond sync downloads even when the stored quotes look current. */
 export async function syncBondPricesAction() {
-  const result = await syncPrices(getCurrentUserId(), "TESOURO");
+  const result = await syncPrices(getCurrentUserId(), "TESOURO", {
+    force: true,
+  });
   revalidatePath("/", "layout");
   return result;
 }

@@ -60,74 +60,97 @@ export function TransactionTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {transactions.map((tx) => {
-          const { currency } = tx.account
-          return (
-            <TableRow key={tx.id}>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                {formatDate(tx.date)}
-              </TableCell>
-              <TableCell>
-                <TransactionTypeBadge type={tx.type} isDrip={tx.isDrip} />
-              </TableCell>
-              {showSymbol && (
-                <TableCell className="font-mono font-medium">
-                  <Link href={`/symbol/${tx.symbol}`} className="hover:underline">
-                    {tx.symbol}
-                  </Link>
-                </TableCell>
-              )}
-              {showAccount && (
-                <TableCell>
-                  <Link
-                    href={`/accounts/${tx.account.id}`}
-                    className="text-sm hover:underline"
-                  >
-                    {tx.account.name}
-                  </Link>
-                </TableCell>
-              )}
-              {showDetails && (
-                <>
-                  <TableCell className="text-right">
-                    {formatNumber(tx.quantity)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {formatCurrency(tx.unitPrice, currency)}
-                  </TableCell>
-                  <TableCell className="text-right text-muted-foreground">
-                    {tx.fee > 0 ? formatCurrency(tx.fee, currency) : "—"}
-                  </TableCell>
-                </>
-              )}
-              <TableCell className="text-right font-medium tabular-nums">
-                <SignedAmount
-                  transaction={tx}
-                  converter={converter}
-                  mutedBuys={mutedBuys}
-                />
-              </TableCell>
-              {showEdit && (
-                <TableCell>
-                  <Button variant="ghost" size="icon" asChild>
-                    <Link
-                      href={
-                        tx.instrumentType === "BOND"
-                          ? `/tesouro/${tx.id}`
-                          : `/transactions/${tx.id}`
-                      }
-                      aria-label="Edit transaction"
-                    >
-                      <PencilIcon className="size-3.5" />
-                    </Link>
-                  </Button>
-                </TableCell>
-              )}
-            </TableRow>
-          )
-        })}
+        {transactions.map((tx) => (
+          <Row
+            key={tx.id}
+            transaction={tx}
+            showSymbol={showSymbol}
+            showAccount={showAccount}
+            showDetails={showDetails}
+            showEdit={showEdit}
+            mutedBuys={mutedBuys}
+            converter={converter}
+          />
+        ))}
       </TableBody>
     </Table>
+  )
+}
+
+function Row({
+  transaction: tx,
+  showSymbol,
+  showAccount,
+  showDetails,
+  showEdit,
+  mutedBuys,
+  converter,
+}: Omit<TransactionTableProps, "transactions"> & {
+  transaction: TransactionRow
+}) {
+  const { currency } = tx.account
+  return (
+    <TableRow>
+      <TableCell className="whitespace-nowrap text-muted-foreground">
+        {formatDate(tx.date)}
+      </TableCell>
+      <TableCell>
+        <TransactionTypeBadge type={tx.type} isDrip={tx.isDrip} />
+      </TableCell>
+      {showSymbol && (
+        <TableCell className="font-mono font-medium">
+          <Link href={`/symbol/${tx.symbol}`} className="hover:underline">
+            {tx.symbol}
+          </Link>
+        </TableCell>
+      )}
+      {showAccount && (
+        <TableCell>
+          <Link
+            href={`/accounts/${tx.account.id}`}
+            className="text-sm hover:underline"
+          >
+            {tx.account.name}
+          </Link>
+        </TableCell>
+      )}
+      {showDetails && (
+        <>
+          <TableCell className="text-right">
+            {formatNumber(tx.quantity)}
+          </TableCell>
+          <TableCell className="text-right">
+            {formatCurrency(tx.unitPrice, currency)}
+          </TableCell>
+          <TableCell className="text-right text-muted-foreground">
+            {tx.fee > 0 ? formatCurrency(tx.fee, currency) : "—"}
+          </TableCell>
+        </>
+      )}
+      <TableCell className="text-right font-medium tabular-nums">
+        <SignedAmount
+          transaction={tx}
+          converter={converter}
+          mutedBuys={mutedBuys}
+        />
+      </TableCell>
+      {showEdit && (
+        <TableCell>
+          <Button variant="ghost" size="icon" asChild>
+            <Link
+              href={
+                tx.instrumentType === "BOND"
+                  ? `/tesouro/${tx.id}`
+                  : `/transactions/${tx.id}`
+              }
+              aria-label="Edit transaction"
+            >
+              <PencilIcon className="size-3.5" />
+            </Link>
+          </Button>
+        </TableCell>
+      )}
+    </TableRow>
   )
 }
 

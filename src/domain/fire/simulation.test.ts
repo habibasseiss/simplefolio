@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { DEFAULT_PLAN, validPlan } from "./model"
 import { estimateMonths, simulate } from "./simulation"
+import { defined } from "@/domain/required";
 
 const flat = {
   ...DEFAULT_PLAN,
@@ -24,7 +25,7 @@ describe("FIRE in spending-currency purchasing power", () => {
     expect(result.months).toBe(60)
     expect(result.requiredSavings).toBeCloseTo(1000)
     expect(result.retirementBalance).toBeCloseTo(result.target)
-    expect(result.accumulation[5].base).toBeCloseTo(result.target)
+    expect(result.accumulation[5]?.base).toBeCloseTo(result.target)
     expect(result.byGoalPct).toBe(100)
     expect(result.age10).toBe(45)
     expect(result.age90).toBe(45)
@@ -36,10 +37,10 @@ describe("FIRE in spending-currency purchasing power", () => {
     const plan = { ...flat, fxPct: 10 }
     const result = simulate(100_000, plan)
     const monthly = 1.1 ** (1 / 12) - 1
-    expect(result.accumulation[1].base).toBeCloseTo(110_000 + (1000 * 0.1) / monthly)
+    expect(result.accumulation[1]?.base).toBeCloseTo(110_000 + (1000 * 0.1) / monthly)
     expect(result.coast).toBeCloseTo(300_000 / 1.1 ** 5)
-    expect(estimateMonths(100_000, { ...plan, monthlySavings: result.requiredSavings! })).toBe(60)
-    expect(result.age50).toBeCloseTo(40 + result.months! / 12)
+    expect(estimateMonths(100_000, { ...plan, monthlySavings: defined(result.requiredSavings) })).toBe(60)
+    expect(result.age50).toBeCloseTo(40 + defined(result.months) / 12)
   })
 
   it("distinguishes immediate, impossible and zero-savings targets without fake dates", () => {
@@ -58,11 +59,11 @@ describe("FIRE in spending-currency purchasing power", () => {
       medianEnd: 0,
       depletionPct: 100,
     })
-    expect(covered.retirement[0].base).toBe(0)
+    expect(covered.retirement[0]?.base).toBe(0)
     const late = simulate(300_000, { ...now, pensionAge: 41 })
     expect(late.successPct).toBe(0)
-    expect(late.retirement[1].essentialsPct).toBe(0)
-    expect(late.retirement[2].essentialsPct).toBe(100)
+    expect(late.retirement[1]?.essentialsPct).toBe(0)
+    expect(late.retirement[2]?.essentialsPct).toBe(100)
   })
 
   it("uses complete overlapping windows in the entered order, including losses", () => {
@@ -81,8 +82,8 @@ describe("FIRE in spending-currency purchasing power", () => {
     expect(a.age90).toBeNull()
     expect(a.byGoalPct).toBeGreaterThan(0)
     expect(a.byGoalPct).toBeLessThan(100)
-    expect(a.accumulation[1].low).toBeLessThan(a.accumulation[1].median)
-    expect(a.accumulation[1].high).toBeGreaterThan(a.accumulation[1].median)
+    expect(a.accumulation[1]?.low).toBeLessThan(defined(a.accumulation[1]?.median))
+    expect(a.accumulation[1]?.high).toBeGreaterThan(defined(a.accumulation[1]?.median))
   })
 
   it("rejects invalid assumptions before any projection", () => {

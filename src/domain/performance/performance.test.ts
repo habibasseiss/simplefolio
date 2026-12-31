@@ -3,6 +3,7 @@ import type { LedgerEntry } from "@/domain/portfolio/types";
 import { computePerformance } from "./index";
 import { monthsAgo, trailingIncome } from "./income";
 import { riskMetrics } from "./risk";
+import { defined } from "@/domain/required";
 
 function trade(date: string, unitPrice: number, type: LedgerEntry["type"] = "BUY") {
   return {
@@ -12,14 +13,14 @@ function trade(date: string, unitPrice: number, type: LedgerEntry["type"] = "BUY
 }
 
 function portfolio(prices: [string, number][]) {
-  const value = prices.at(-1)![1];
+  const value = defined(prices.at(-1))[1];
   return {
     holdings: [{
       symbol: "ABC", name: null, instrumentType: "EQUITY" as const,
       instrumentProvider: "YAHOO" as const, shares: 1, cost: 100, averageCost: 100,
       price: value, value, pnl: value - 100, pnlPct: value - 100,
     }],
-    transactions: [trade(prices[0][0], 100)],
+    transactions: [trade(defined(prices[0]?.[0]), 100)],
     prices: new Map([["ABC", prices.map(([date, close]) => ({
       date: new Date(date), close, currency: "USD",
     }))]]),
@@ -35,13 +36,13 @@ describe("performance", () => {
     ]);
     const result = computePerformance(p, "YTD", new Date("2026-12-31"));
     expect(result.openingDate).toBe("2025-12-31");
-    expect(result.chart[0].twr).toBeCloseTo(0.1);
+    expect(result.chart[0]?.twr).toBeCloseTo(0.1);
     expect(result.twr).toBeCloseTo(0.2);
     expect(result.annualizedReturn).toBeCloseTo(0.2, 3);
-    expect(result.monthly[1].twr).toBeCloseTo(-0.1);
-    expect(result.monthly[2].twr).toBeNull();
+    expect(result.monthly[1]?.twr).toBeCloseTo(-0.1);
+    expect(result.monthly[2]?.twr).toBeNull();
     expect(result.yearly).toHaveLength(1);
-    expect(result.yearly[0].twr).toBeCloseTo(0.2);
+    expect(result.yearly[0]?.twr).toBeCloseTo(0.2);
     expect(result.netContributions).toBe(0);
   });
 
@@ -70,7 +71,7 @@ describe("performance", () => {
       { ...trade("2026-01-12", 20, "SELL"), fee: 2 },
     );
     const result = computePerformance(p, "YTD", new Date("2026-01-31"));
-    expect(result.monthly[0].contributions).toBe(-7);
+    expect(result.monthly[0]?.contributions).toBe(-7);
     expect(result.netContributions).toBe(-7);
   });
 
@@ -86,7 +87,7 @@ describe("performance", () => {
 
   it("does not attribute pre-period gains to a window missing its opening price", () => {
     const p = portfolio([["2026-01-05", 120], ["2026-01-12", 130]]);
-    p.transactions[0].date = new Date("2025-07-01");
+    defined(p.transactions[0]).date = new Date("2025-07-01");
     const result = computePerformance(p, "YTD", new Date("2026-01-12"));
     expect(result.twr).toBeNull();
     expect(result.annualizedReturn).toBeNull();
@@ -103,7 +104,7 @@ describe("performance", () => {
   it("does not divide all dividends by a partially priced portfolio", () => {
     const p = portfolio([["2025-01-01", 100], ["2026-01-01", 120]]);
     p.transactions.push(trade("2025-12-01", 5, "DIVIDEND"));
-    const missing = { ...p.holdings[0], symbol: "XYZ", price: null, value: null, pnl: null, pnlPct: null };
+    const missing = { ...defined(p.holdings[0]), symbol: "XYZ", price: null, value: null, pnl: null, pnlPct: null };
     const { income } = computePerformance(
       { ...p, holdings: [...p.holdings, missing] }, "ALL", new Date("2026-01-01"),
     );

@@ -1,6 +1,7 @@
-import { withLedgerSequence, type LedgerEntry } from "@/domain/portfolio/types";
+import type { LedgerEntry } from "@/domain/portfolio/types";
 import { describe, expect, it } from "vitest";
 import { buildTaxReport, type PtaxQuote } from "../tax-report";
+import { defined } from "@/domain/required";
 
 type Entry = LedgerEntry & { rate: PtaxQuote | null };
 
@@ -34,6 +35,12 @@ const trade = (symbol: string, gainBrl: number, year = 2025) => [
     date: new Date(`${year}-05-10`),
   }),
 ];
+
+/** A row as a repository returns it, with its recorded-order rank. */
+const withSequence = <T extends object>(entry: T, sequence: number) => ({
+  ...entry,
+  sequence,
+});
 
 describe("buildTaxReport", () => {
   it("includes the purchase fee in the cost of an asset", () => {
@@ -70,7 +77,7 @@ describe("buildTaxReport", () => {
       date: new Date("2025-05-10"),
       rateDate: new Date("2025-05-12"),
     });
-    expect(ptaxHistory[0].rateDate).toEqual(ptaxHistory[0].date);
+    expect(ptaxHistory[0]?.rateDate).toEqual(ptaxHistory[0]?.date);
   });
 
   it("lists only sales and conversions of the base year", () => {
@@ -312,8 +319,8 @@ describe("buildTaxReport", () => {
       foreignTaxCreditBrl: 30,
       resultBrl: 0,
     });
-    expect(assetResults[1].foreignTaxCreditBrl).toBeCloseTo(10);
-    expect(assetResults[1].resultBrl).toBeCloseTo(100 - 10 / 0.15);
+    expect(assetResults[1]?.foreignTaxCreditBrl).toBeCloseTo(10);
+    expect(assetResults[1]?.resultBrl).toBeCloseTo(100 - 10 / 0.15);
     expect(totals.foreignTaxCreditBrl).toBeCloseTo(40);
     expect(totals.taxOwedBrl).toBeCloseTo(5);
   });
@@ -326,12 +333,12 @@ describe("buildTaxReport", () => {
       ...trade("BBB", -400),
     );
 
-    expect(assetResults[0].incomeBrl).toBeCloseTo(1500);
-    expect(assetResults[0].foreignTaxCreditBrl).toBeCloseTo(150);
-    expect(assetResults[0].resultBrl).toBeCloseTo(500);
+    expect(assetResults[0]?.incomeBrl).toBeCloseTo(1500);
+    expect(assetResults[0]?.foreignTaxCreditBrl).toBeCloseTo(150);
+    expect(assetResults[0]?.resultBrl).toBeCloseTo(500);
     // A losing asset gets no credit
-    expect(assetResults[1].foreignTaxCreditBrl).toBe(0);
-    expect(assetResults[1].resultBrl).toBeCloseTo(-300);
+    expect(assetResults[1]?.foreignTaxCreditBrl).toBe(0);
+    expect(assetResults[1]?.resultBrl).toBeCloseTo(-300);
   });
 
   it("gives no credit for withholding that is refundable abroad", () => {
@@ -403,7 +410,7 @@ describe("buildTaxReport", () => {
       (tx) => tx.rate,
     );
 
-    expect(capitalGains[0].saleValueBrl).toBe(5000);
+    expect(capitalGains[0]?.saleValueBrl).toBe(5000);
     expect(assetResults[0]).toMatchObject({
       dividendsBrl: 100,
       taxBrl: null,
@@ -494,7 +501,7 @@ describe("buildTaxReport", () => {
     });
 
     it("keeps an asset in the balance after selling all of it", () => {
-      const soldOut = [entries[0], { ...entries[1], quantity: 10 }];
+      const soldOut = [defined(entries[0]), { ...defined(entries[1]), quantity: 10 }];
 
       expect(reportOf(2025, soldOut).assets[0]).toMatchObject({
         quantity: 10,
@@ -507,14 +514,14 @@ describe("buildTaxReport", () => {
     });
 
     it("needs no rate until then", () => {
-      const withoutRate = [entries[0], { ...entries[1], rate: null }];
+      const withoutRate = [defined(entries[0]), { ...defined(entries[1]), rate: null }];
 
       expect(reportOf(2025, withoutRate).missingRates).toEqual([]);
       expect(reportOf(2026, withoutRate).missingRates).toHaveLength(1);
     });
 
     it("carries its loss forward from the year it settles in", () => {
-      const loss = [entries[0], { ...entries[1], unitPrice: 50 }];
+      const loss = [defined(entries[0]), { ...defined(entries[1]), unitPrice: 50 }];
 
       expect(reportOf(2025, loss).totals.lossCarriedForwardBrl).toBe(0);
       expect(reportOf(2026, loss).totals.lossCarriedForwardBrl).toBeCloseTo(800);
@@ -554,15 +561,15 @@ describe("buildTaxReport", () => {
     // Recorded order: Sell 5 (seq 1), Buy 10@100 (seq 2), Buy 10@200 (seq 3).
     // Buy 10@100 covers the sale (released cost = 2500 BRL, proceeds = 3750 BRL => +1250 BRL gain).
     const reproResult = report(
-      withLedgerSequence(
+      withSequence(
         entry({ type: "BUY", date: day, createdAt: tiedBuyTime, quantity: 10, unitPrice: 200 }),
         3,
       ),
-      withLedgerSequence(
+      withSequence(
         entry({ type: "BUY", date: day, createdAt: tiedBuyTime, quantity: 10, unitPrice: 100 }),
         2,
       ),
-      withLedgerSequence(
+      withSequence(
         entry({ type: "SELL", date: day, createdAt: sellTime, quantity: 5, unitPrice: 150 }),
         1,
       ),
@@ -584,15 +591,15 @@ describe("buildTaxReport", () => {
     const mixDay2 = new Date("2025-08-06T00:00:00.000Z");
     const mixTieTime = new Date("2025-08-06T12:00:00.000Z");
     const mixResult = report(
-      withLedgerSequence(
+      withSequence(
         entry({ type: "BUY", date: mixDay2, createdAt: mixTieTime, quantity: 10, unitPrice: 150 }),
         3,
       ),
-      withLedgerSequence(
+      withSequence(
         entry({ type: "SELL", date: mixDay2, createdAt: mixTieTime, quantity: 10, unitPrice: 150 }),
         2,
       ),
-      withLedgerSequence(
+      withSequence(
         entry({ type: "BUY", date: mixDay1, createdAt: mixDay1, quantity: 10, unitPrice: 100 }),
         1,
       ),

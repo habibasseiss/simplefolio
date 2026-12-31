@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { xirr, type CashFlow } from "../xirr";
+import { defined } from "@/domain/required";
 
 /**
  * Helper: creates a Date from "YYYY-MM-DD".
@@ -15,7 +16,7 @@ function d(iso: string): Date {
 function expectXirr(cashFlows: CashFlow[], expected: number, tolerance = 0.005) {
   const result = xirr(cashFlows);
   expect(result).not.toBeNull();
-  expect(Math.abs(result! - expected)).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(defined(result) - expected)).toBeLessThanOrEqual(tolerance);
 }
 
 // ─── Edge Cases / Input Validation ─────────────────────────────────────────
@@ -171,7 +172,7 @@ describe('xirr – portfolio management scenarios', () => {
     const result = xirr(cfs);
     expect(result).not.toBeNull();
     // ~2% return from dividends alone
-    expect(result!).toBeCloseTo(0.02, 1);
+    expect(defined(result)).toBeCloseTo(0.02, 1);
   });
 
   it('buy, partial sell at profit, remaining valuation', () => {
@@ -242,8 +243,8 @@ describe('xirr – time sensitivity', () => {
       { amount: -10000, date: d('2023-01-01') },
       { amount: 11000, date: d('2025-01-01') }, // 2 years
     ];
-    const shortResult = xirr(shortTerm)!;
-    const longResult = xirr(longTerm)!;
+    const shortResult = defined(xirr(shortTerm));
+    const longResult = defined(xirr(longTerm));
     // Short-term should have a much higher annualized rate
     expect(shortResult).toBeGreaterThan(longResult * 1.5);
   });
@@ -257,7 +258,7 @@ describe('xirr – time sensitivity', () => {
     const result = xirr(cfs);
     expect(result).not.toBeNull();
     // 1% in 5 days annualized should be very high
-    expect(result!).toBeGreaterThan(1.0); // >100% annualized
+    expect(defined(result)).toBeGreaterThan(1.0); // >100% annualized
   });
 
   it('handles a multi-year investment (10 years)', () => {
@@ -284,8 +285,8 @@ describe('xirr – same-day cash flow consolidation', () => {
       { amount: -10000, date: d('2024-01-01') },
       { amount: 11000, date: d('2025-01-01') },
     ];
-    const separateResult = xirr(separate)!;
-    const combinedResult = xirr(combined)!;
+    const separateResult = defined(xirr(separate));
+    const combinedResult = defined(xirr(combined));
     expect(separateResult).toBeCloseTo(combinedResult, 4);
   });
 
@@ -311,7 +312,7 @@ describe('xirr – robustness', () => {
     ];
     const result = xirr(cfs);
     expect(result).not.toBeNull();
-    expect(result!).toBeCloseTo(-0.99, 1);
+    expect(defined(result)).toBeCloseTo(-0.99, 1);
   });
 
   it('handles an extremely high return', () => {
@@ -323,7 +324,7 @@ describe('xirr – robustness', () => {
     const result = xirr(cfs);
     expect(result).not.toBeNull();
     // 900% return
-    expect(result!).toBeCloseTo(9.0, 0);
+    expect(defined(result)).toBeCloseTo(9.0, 0);
   });
 
   it('handles many small periodic investments (monthly DCA for 2 years)', () => {

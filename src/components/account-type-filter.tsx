@@ -1,21 +1,17 @@
 "use client"
 
+import { FilterPopover } from "@/components/filter-popover"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import {
   TRANSACTION_TYPES,
   type TransactionType,
 } from "@/domain/transaction/transaction.types"
+import { useUrlFilters } from "@/hooks/use-url-filters"
 import { ASSET_CATEGORIES, type AssetCategory } from "@/lib/search-params"
 import { ListFilterIcon, XIcon } from "lucide-react"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback } from "react"
 
 const ALL_TYPES: TransactionType[] = [...TRANSACTION_TYPES]
@@ -32,6 +28,13 @@ const CATEGORY_LABELS: Record<AssetCategory, string> = {
   bonds: "Tesouro Direto",
 }
 
+/** All or none selected is the same as no filter. */
+function toParam(selected: readonly string[], all: readonly string[]) {
+  return selected.length === 0 || selected.length === all.length
+    ? null
+    : selected.join(",")
+}
+
 export function AccountTypeFilter({
   activeTypes,
   activeCategory,
@@ -39,128 +42,102 @@ export function AccountTypeFilter({
   activeTypes: TransactionType[] | null
   activeCategory: AssetCategory[] | null
 }) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const setFilters = useUrlFilters()
 
   const currentTypes = activeTypes ?? ALL_TYPES
   const currentCategory = activeCategory ?? ALL_CATEGORIES
 
   const applyParams = useCallback(
-    (types: TransactionType[], categories: AssetCategory[]) => {
-      const params = new URLSearchParams(searchParams.toString())
-      if (types.length === 0 || types.length === ALL_TYPES.length) {
-        params.delete("types")
-      } else {
-        params.set("types", types.join(","))
-      }
-      if (categories.length === 0 || categories.length === ALL_CATEGORIES.length) {
-        params.delete("category")
-      } else {
-        params.set("category", categories.join(","))
-      }
-      router.replace(`${pathname}?${params.toString()}`)
-    },
-    [router, pathname, searchParams],
-  )
-
-  const toggleType = useCallback(
-    (type: TransactionType, checked: boolean) => {
-      const next = checked
-        ? [...currentTypes, type]
-        : currentTypes.filter((t) => t !== type)
-      applyParams(next, currentCategory)
-    },
-    [currentTypes, currentCategory, applyParams],
-  )
-
-  const toggleCategory = useCallback(
-    (cat: AssetCategory, checked: boolean) => {
-      const next = checked
-        ? [...currentCategory, cat]
-        : currentCategory.filter((c) => c !== cat)
-      applyParams(currentTypes, next)
-    },
-    [currentTypes, currentCategory, applyParams],
-  )
-
-  const clearAll = useCallback(
-    () => applyParams(ALL_TYPES, ALL_CATEGORIES),
-    [applyParams],
+    (types: TransactionType[], categories: AssetCategory[]) =>
+      setFilters({
+        types: toParam(types, ALL_TYPES),
+        category: toParam(categories, ALL_CATEGORIES),
+      }),
+    [setFilters],
   )
 
   const isFiltered = activeTypes !== null || activeCategory !== null
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
+    <FilterPopover
+      active={isFiltered}
+      label="Filter transactions"
+      icon={<ListFilterIcon />}
+      contentClassName="w-48"
+    >
+      <CheckboxGroup
+        title="Transaction Type"
+        idPrefix="type"
+        options={ALL_TYPES}
+        labels={TYPE_LABELS}
+        selected={currentTypes}
+        onChange={(types) => applyParams(types, currentCategory)}
+      />
+      <Separator className="my-3" />
+      <CheckboxGroup
+        title="Asset Type"
+        idPrefix="cat"
+        options={ALL_CATEGORIES}
+        labels={CATEGORY_LABELS}
+        selected={currentCategory}
+        onChange={(categories) => applyParams(currentTypes, categories)}
+      />
+      {isFiltered && (
         <Button
-          variant={isFiltered ? "secondary" : "outline"}
-          size="icon"
-          className="relative"
-          aria-label="Filter transactions"
+          variant="ghost"
+          size="sm"
+          className="mt-3 w-full text-muted-foreground"
+          onClick={() => applyParams(ALL_TYPES, ALL_CATEGORIES)}
         >
-          <ListFilterIcon />
-          {isFiltered && (
-            <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" />
-          )}
+          <XIcon className="size-3.5" />
+          Clear filters
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-48">
-        <p className="text-xs font-medium text-muted-foreground">
-          Transaction Type
-        </p>
-        <div className="flex flex-col gap-2">
-          {ALL_TYPES.map((type) => (
-            <div key={type} className="flex items-center gap-2">
-              <Checkbox
-                id={`type-${type}`}
-                checked={currentTypes.includes(type)}
-                onCheckedChange={(checked) => toggleType(type, !!checked)}
-              />
-              <Label
-                htmlFor={`type-${type}`}
-                className="cursor-pointer font-normal"
-              >
-                {TYPE_LABELS[type]}
-              </Label>
-            </div>
-          ))}
-        </div>
-        <Separator className="my-3" />
-        <p className="text-xs font-medium text-muted-foreground">
-          Asset Type
-        </p>
-        <div className="flex flex-col gap-2">
-          {ALL_CATEGORIES.map((cat) => (
-            <div key={cat} className="flex items-center gap-2">
-              <Checkbox
-                id={`cat-${cat}`}
-                checked={currentCategory.includes(cat)}
-                onCheckedChange={(checked) => toggleCategory(cat, !!checked)}
-              />
-              <Label
-                htmlFor={`cat-${cat}`}
-                className="cursor-pointer font-normal"
-              >
-                {CATEGORY_LABELS[cat]}
-              </Label>
-            </div>
-          ))}
-        </div>
-        {isFiltered && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-3 w-full text-muted-foreground"
-            onClick={clearAll}
-          >
-            <XIcon className="size-3.5" />
-            Clear filters
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
+      )}
+    </FilterPopover>
   )
 }
 
+function CheckboxGroup<T extends string>({
+  title,
+  idPrefix,
+  options,
+  labels,
+  selected,
+  onChange,
+}: {
+  title: string
+  idPrefix: string
+  options: readonly T[]
+  labels: Record<T, string>
+  selected: T[]
+  onChange: (selected: T[]) => void
+}) {
+  return (
+    <>
+      <p className="text-xs font-medium text-muted-foreground">{title}</p>
+      <div className="flex flex-col gap-2">
+        {options.map((option) => (
+          <div key={option} className="flex items-center gap-2">
+            <Checkbox
+              id={`${idPrefix}-${option}`}
+              checked={selected.includes(option)}
+              onCheckedChange={(checked) =>
+                onChange(
+                  checked
+                    ? [...selected, option]
+                    : selected.filter((other) => other !== option),
+                )
+              }
+            />
+            <Label
+              htmlFor={`${idPrefix}-${option}`}
+              className="cursor-pointer font-normal"
+            >
+              {labels[option]}
+            </Label>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
