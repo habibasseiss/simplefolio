@@ -18,8 +18,15 @@ function pick(source: Source, keys: readonly string[]): Record<string, string> {
  * credential and, through `home`, none of the operator's stored logins.
  */
 export function buildEnv(home: string, source: Source = process.env): NodeJS.ProcessEnv {
+  const asdfDataDir =
+    source.ASDF_DATA_DIR ??
+    source.PATH?.split(":")
+      .map((entry) => entry.match(/^(.+\/\.asdf)(?:\/|$)/)?.[1])
+      .find((dir): dir is string => Boolean(dir));
+
   return {
-    ...pick(source, ["PATH", "TMPDIR", "LANG", "CI"]),
+    ...pick(source, ["PATH", "TMPDIR", "LANG", "CI", "ASDF_DIR", "ASDF_DATA_DIR", "ASDF_NODEJS_VERSION"]),
+    ...(asdfDataDir ? { ASDF_DATA_DIR: asdfDataDir } : {}),
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
