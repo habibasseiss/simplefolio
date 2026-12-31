@@ -107,7 +107,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
     if (!isAgent && !isOwner) {
       sendAccessRedirect(
         res,
-        "https://synthetic-team.cloudflareaccess.com/cdn-cgi/access/login/staging",
+        "https://synthetic-team.cloudflareaccess.com/cdn-cgi/access/login/portfolio",
       );
       return;
     }
@@ -129,7 +129,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse) {
       }
       sendAccessRedirect(
         res,
-        "https://synthetic-team.cloudflareaccess.com/cdn-cgi/access/login/staging",
+        "https://synthetic-team.cloudflareaccess.com/cdn-cgi/access/login/portfolio",
       );
       return;
     }
@@ -538,7 +538,7 @@ describe("Access smoke harness (tests/smoke/access.ts) & SKILL.md curl safety", 
 });
 
 describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
-  const BASE = "https://staging.example.com";
+  const BASE = "https://portfolio.example.com";
   const ALT = "https://simplefolio.synthetic.workers.dev";
   const credentials = {
     agentClientId: SYNTHETIC_AGENT_ID,
@@ -716,7 +716,7 @@ describe("Access smoke strictness: alternate URLs and 403 evidence", () => {
   });
 
   it.each<[string, Record<string, string>, string]>([
-    ["the cf-access-domain header", { "cf-access-domain": "staging.example.com" }, ""],
+    ["the cf-access-domain header", { "cf-access-domain": "portfolio.example.com" }, ""],
     ["Access page content", edge, '<a href="/cdn-cgi/access/logout">Sign out</a>'],
   ])("counts a 403 with %s as an Access denial", async (_label, headers, body) => {
     const report = await runAccessSmoke({

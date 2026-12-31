@@ -53,7 +53,7 @@ async function timingSafeTokenMatch(
 
 /**
  * Temporary no-route Cloudflare Worker for probing external market/FX/PTAX
- * integrations inside workerd (local or private staging via service binding).
+ * integrations inside workerd (local or private Worker via service binding).
  * Never exposed on production routes or public workers.dev/preview URLs.
  */
 export function createProbeWorker(

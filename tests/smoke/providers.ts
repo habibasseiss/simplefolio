@@ -1128,7 +1128,7 @@ export async function runSmokeCli(
   if (!url) {
     console.error(
       "Missing probe endpoint URL. Pass --url <private-probe-url> or set SMOKE_PROBE_URL.\n" +
-        "Set SMOKE_PROBE_TOKEN (and CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET for Access-protected staging) via environment variables.",
+        "Set SMOKE_PROBE_TOKEN (and CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET for Access-protected endpoints) via environment variables.",
     );
     return 2;
   }

@@ -2,15 +2,13 @@
  * Exports D1 to one SQL file that `restore:d1` can load into an empty database.
  * The file is not encrypted: keep it private and out of the repository.
  *
- * Usage: npm run backup:d1 -- --output <path> [--remote --env <staging|production>]
+ * Usage: npm run backup:d1 -- --output <path> [--remote --env production]
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-
-const REMOTE_ENVS = new Set(["staging", "production"]);
 
 const { values } = parseArgs({
   options: {
@@ -20,8 +18,8 @@ const { values } = parseArgs({
   },
 });
 if (!values.output) throw new Error("Pass --output <path>.");
-if (values.remote && (!values.env || !REMOTE_ENVS.has(values.env))) {
-  throw new Error("Remote backup requires --env staging|production.");
+if (values.remote && values.env !== "production") {
+  throw new Error("Remote backup requires --env production.");
 }
 if (existsSync(values.output)) {
   throw new Error(`Refusing to overwrite existing file: ${values.output}`);

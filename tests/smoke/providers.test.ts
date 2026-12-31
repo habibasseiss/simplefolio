@@ -302,7 +302,7 @@ describe("validateProbeReport", () => {
     };
     expect(validateProbeReport(duplicateProbes).ok).toBe(false);
 
-    // Non-workerd runtime ("node") rejected for staging gate
+    // Non-workerd runtime ("node") rejected for egress gate
     const nodeRuntime = {
       ...validWorkerReport,
       runtime: "node" as const,
@@ -422,7 +422,7 @@ describe("probeEndpoint", () => {
 
     await expect(
       probeEndpoint({
-        url: "http://staging.example.com/__probe/providers",
+        url: "http://portfolio.example.com/__probe/providers",
         probeToken: "synthetic-probe-token",
         accessClientId: "synthetic-access-id",
         accessClientSecret: "synthetic-access-secret",
@@ -464,7 +464,7 @@ describe("probeEndpoint", () => {
 
     // Also reject if a fetch implementation reports response.redirected === true
     const redirectedOutcome = await probeEndpoint({
-      url: "https://staging.example.com/__probe/providers",
+      url: "https://portfolio.example.com/__probe/providers",
       probeToken: "synthetic-redirect-token",
       fetchImpl: async () =>
         ({
@@ -664,7 +664,7 @@ describe("runSmokeCli", () => {
     // Non-loopback HTTP --url must be rejected before ANY fetch
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const httpPrimaryCode = await runSmokeCli(
-      ["--url", "http://staging.example.com/__probe/providers"],
+      ["--url", "http://portfolio.example.com/__probe/providers"],
       env,
     );
     expect(httpPrimaryCode).toBe(2);
@@ -674,9 +674,9 @@ describe("runSmokeCli", () => {
     const httpInvalidCode = await runSmokeCli(
       [
         "--url",
-        "https://staging.example.com/__probe/providers",
+        "https://portfolio.example.com/__probe/providers",
         "--invalid-url",
-        "http://staging.example.com/nonexistent",
+        "http://portfolio.example.com/nonexistent",
       ],
       env,
     );
@@ -685,7 +685,7 @@ describe("runSmokeCli", () => {
 
     // Embedded credentials in --url must be rejected before ANY fetch
     const embeddedCredsCode = await runSmokeCli(
-      ["--url", "https://user:secret-pass@staging.example.com/__probe/providers"],
+      ["--url", "https://user:secret-pass@portfolio.example.com/__probe/providers"],
       env,
     );
     expect(embeddedCredsCode).toBe(2);
@@ -791,7 +791,7 @@ describe("runSmokeCli", () => {
     }
   });
 
-  it("exits 1 when staging endpoint returns runtime node instead of workerd", async () => {
+  it("exits 1 when probe endpoint returns runtime node instead of workerd", async () => {
     const nodeReport = await runProviderProbes(makeHealthyDeps());
     const baseUrl = await startTestServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });

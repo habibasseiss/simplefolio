@@ -3,12 +3,10 @@
  * tables it fails at the first CREATE TABLE.
  *
  * Usage: npm run restore:d1 -- --file <path> [--persist-to <dir>]
- *        npm run restore:d1 -- --file <path> --remote --env <staging|production> --confirm <env>
+ *        npm run restore:d1 -- --file <path> --remote --env production --confirm production
  */
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
-
-const REMOTE_ENVS = new Set(["staging", "production"]);
 
 const { values } = parseArgs({
   options: {
@@ -21,11 +19,11 @@ const { values } = parseArgs({
 });
 if (!values.file) throw new Error("Pass --file <path>.");
 if (values.remote) {
-  if (!values.env || !REMOTE_ENVS.has(values.env)) {
-    throw new Error("Remote restore requires --env staging|production.");
+  if (values.env !== "production") {
+    throw new Error("Remote restore requires --env production.");
   }
-  if (values.confirm !== values.env) {
-    throw new Error(`Remote restore requires --confirm ${values.env}.`);
+  if (values.confirm !== "production") {
+    throw new Error("Remote restore requires --confirm production.");
   }
 }
 

@@ -50,7 +50,7 @@ describe("hardening invariants across next.config.ts and Wrangler configs", () =
     expect(headerMap.get("cloudflare-cdn-cache-control")).toBe("no-store");
   });
 
-  it("keeps schedules and alternate URLs disabled, with no secrets in Wrangler configs", async () => {
+  it("keeps alternate URLs disabled, with production crons and no staging env or secrets in Wrangler configs", async () => {
     const read = async (path: string) =>
       JSON.parse(
         stripJsoncComments(await readFile(resolve(__dirname, "../..", path), "utf8")),
@@ -60,6 +60,7 @@ describe("hardening invariants across next.config.ts and Wrangler configs", () =
         env?: Record<string, { triggers?: { crons: string[] } }>;
       };
     const appCfg = await read("wrangler.jsonc");
+    const expectedCrons = ["0 0 * * *", "15 12,14,16,18,20,22 * * MON-FRI"];
 
     expect(appCfg.workers_dev).toBe(false);
     expect(appCfg.preview_urls).toBe(false);
@@ -67,8 +68,8 @@ describe("hardening invariants across next.config.ts and Wrangler configs", () =
     expect(appCfg.vars?.CF_ACCESS_CLIENT_SECRET).toBeUndefined();
 
     expect(appCfg.vars).toEqual({ CURRENCIES: "USD,BRL", NRA_TAX: "0.30" });
-    for (const block of Object.values(appCfg.env ?? {})) {
-      expect(block.triggers?.crons).toEqual([]);
-    }
+    expect(appCfg.triggers?.crons).toEqual(expectedCrons);
+    expect(appCfg.env?.staging).toBeUndefined();
+    expect(appCfg.env?.production?.triggers?.crons).toEqual(expectedCrons);
   });
 });
