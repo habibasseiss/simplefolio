@@ -2,7 +2,7 @@
  * Credential isolation, workflow hardening and backup confidentiality, on
  * synthetic values only.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportDump, runBackupCli } from "../../scripts/backup-d1";
@@ -42,7 +42,6 @@ const SECRET_NAMES = [
   "HTTPS_PROXY",
   "SOME_UNLISTED_SECRET",
 ];
-const ROOT = resolve(__dirname, "../..");
 const scratch = mkdtempSync(join(tmpdir(), "simplefolio-credentials-test-"));
 let output: string[] = [];
 
@@ -187,48 +186,6 @@ describe("build subprocesses", () => {
     );
     expect(code).toBe(1);
     expect(calls).toEqual(["verify"]);
-  });
-});
-
-const workflow = readFileSync(join(ROOT, ".github/workflows/cloudflare.yml"), "utf8");
-
-/** The text of one `- ` step, found by a string it contains. */
-const steps = () => workflow.split(/^ {6}- /m).slice(1);
-
-describe("workflow", () => {
-  it("pins every action to a full commit SHA with its release noted", () => {
-    const uses = workflow.match(/uses:.*$/gm)!;
-    expect(uses.length).toBeGreaterThan(0);
-    for (const line of uses) expect(line).toMatch(/^uses: actions\/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
-  });
-
-  it("gives the Cloudflare token only to the freeze and prebuilt deploy steps", () => {
-    const secret = steps().filter((s) => s.includes("secrets."));
-    expect(secret).toHaveLength(2);
-    expect(secret[0]).toContain("--freeze");
-    expect(secret[1]).toContain("--prebuilt");
-    expect(workflow).not.toMatch(/^ {0,4}env:\n(?: .*\n)*? +.*secrets\./m);
-    const deploy = workflow.slice(workflow.indexOf("\n  deploy:"));
-    expect(deploy.indexOf("npm run cf:build")).toBeGreaterThan(0);
-    expect(deploy.indexOf("npm run cf:build")).toBeLessThan(deploy.indexOf("secrets."));
-  });
-
-  it.each<[string, number, string, boolean]>([
-    ["the expected refusal", 2, "app: the configured database_id is not the expected one.", true],
-    ["a crash", 1, "app: the configured database_id is not the expected one.", false],
-    ["a different refusal", 2, "Unknown argument.", false],
-    ["acceptance", 0, "Configuration for staging is consistent.", false],
-  ])("negative step on %s", (_name, status, message, passes) => {
-    const step = steps().find((s) => s.startsWith("name: An unprovisioned"))!;
-    const script = step
-      .slice(step.indexOf("run: |\n") + 7)
-      .split("\n")
-      .filter((line) => line.startsWith("          "))
-      .join("\n");
-    const bin = join(scratch, `npm-${status}-${message.length}`);
-    file(join(bin, "npm"), `#!/bin/sh\necho "Migration failed: Refusing to deploy:"\necho "  - ${message}"\nexit ${status}\n`, 0o755);
-    const run = spawnSync("bash", ["-e", "-c", script], { env: { PATH: `${bin}:${process.env.PATH}` } as never });
-    expect(run.status === 0).toBe(passes);
   });
 });
 

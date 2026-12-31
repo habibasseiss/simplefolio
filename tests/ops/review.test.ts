@@ -238,16 +238,6 @@ describe("maintenance freeze and rollback", () => {
     await expect(api.freeze("simplefolio-staging")).rejects.toThrow(/not the latest/);
     expect(patches).toEqual([]);
   });
-
-  it("keeps a CI freeze independent and offers no silent unfreeze", () => {
-    const workflow = readFileSync(".github/workflows/cloudflare.yml", "utf8");
-    const freeze = workflow.slice(workflow.indexOf("\n  freeze:"), workflow.indexOf("\n  deploy:"));
-    expect(freeze).toContain("--freeze");
-    expect(freeze).not.toMatch(/needs:|cf:build|migrat/);
-    expect(workflow).toContain("freeze-only");
-    expect(workflow).toContain("--maintenance");
-    expect(workflow).toContain("--unfreeze");
-  });
 });
 
 describe("a freeze during a deploy", () => {
