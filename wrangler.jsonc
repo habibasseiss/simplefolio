@@ -96,9 +96,7 @@
       "vars": {
         "CURRENCIES": "USD,BRL",
         "NRA_TAX": "0.30",
-        // Safe default: keep "true" through cutover. `--unfreeze` overrides it for
-        // one upload, and a normal deploy refuses while this is on.
-        "MAINTENANCE_MODE": "true",
+        "MAINTENANCE_MODE": "false",
         "CRON_INTERNAL_ONLY": "true"
       }
     }

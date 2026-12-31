@@ -51,9 +51,9 @@ describe("named environments", () => {
     expect(problemsOf(loadConfigs(), "production", PRODUCTION_ID)).toContain("not the expected one");
   });
 
-  it("starts production frozen, with no route", () => {
+  it("configures production writable, with no committed route", () => {
     const production = loadConfigs().app.env!.production;
-    expect(production.vars?.MAINTENANCE_MODE).toBe("true");
+    expect(production.vars?.MAINTENANCE_MODE).toBe("false");
     expect(production.route).toBeUndefined();
     expect(production.routes).toBeUndefined();
   });
