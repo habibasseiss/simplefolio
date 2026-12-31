@@ -18,7 +18,7 @@ Related: `workers/sync/README.md` (Access, secrets, alerts),
 
 | | staging | production |
 | --- | --- | --- |
-| App Worker | `simplefolio-staging` | `simplefolio-production` |
+| App Worker | `simplefolio-staging` | `simplefolio` |
 | Sync Worker | `simplefolio-sync-staging` | `simplefolio-sync-production` |
 | Publisher | `simplefolio-tesouro-ingest-staging` | `simplefolio-tesouro-ingest-production` |
 | D1 | `simplefolio-staging` | `simplefolio-production` |
@@ -690,7 +690,7 @@ publication (step 7), none of this has been run remotely. Work from one clean ch
 Before starting: every item of section 10 that precedes the cutover is closed
 or has a recorded owner waiver, production is provisioned (section 1)
 with its `database_id` committed, and its Access applications and WAF rule are
-ready. No production Worker named `simplefolio-production` exists yet. Open a
+ready. No production Worker named `simplefolio` exists yet. Open a
 private release record; it collects the old image digest, the last completed
 cron run, the snapshot time, the database name and UUID, the Tesouro `versionId`,
 the Worker version IDs, every verification result, the comparison approval and
@@ -801,7 +801,7 @@ new is serving, so that is restarting the old app and exactly one cron.
    unset CLOUDFLARE_API_TOKEN
    npm run cf:build
    read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
-   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --maintenance --prebuilt
+   npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio --maintenance --prebuilt
    ```
 
 9. Still frozen:
@@ -831,7 +831,7 @@ new is serving, so that is restarting the old app and exactly one cron.
     npm run cf:build
     read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
     date -u +%Y-%m-%dT%H:%M:%SZ
-    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio-production --unfreeze --prebuilt
+    npm run deploy:production -- --database-id <uuid> --apply --confirm simplefolio --unfreeze --prebuilt
     ```
 
     It must exit 0. A failure restores maintenance, or says that the app is not
@@ -863,7 +863,7 @@ be read, it has not passed.
 2. Freeze, export, test-restore and get the comparison approval (steps 1 to 4).
 3. Check the target: `npm run deploy:production -- --database-id <uuid>` passes
    (configuration only), and through Executor the name `simplefolio-production`
-   maps to that D1 UUID and no Worker `simplefolio-production` exists.
+   maps to that D1 UUID and no Worker `simplefolio` exists.
 4. Run `migration:prepare`, `import` and `verify` (steps 5 and 6) without a token.
 5. Publication (step 7) is done; read it again, and stop if it fails:
    `npx wrangler r2 object get simplefolio-tesouro-production/active.json --remote --pipe`

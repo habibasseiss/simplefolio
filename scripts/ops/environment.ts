@@ -160,7 +160,7 @@ export function checkEnvironment(
   const sync = configs.sync.env?.[env];
   const publisher = configs.publisher.env?.[env];
   const names = {
-    app: `simplefolio-${env}`,
+    app: env === "production" ? "simplefolio" : `simplefolio-${env}`,
     sync: `simplefolio-sync-${env}`,
     publisher: `simplefolio-tesouro-ingest-${env}`,
   };

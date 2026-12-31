@@ -79,7 +79,7 @@ describe("named environments", () => {
   });
 
   it.each<[string, (configs: Configs) => void, string]>([
-    ["sync bound to production", (c) => (c.sync.env!.staging.services![0].service = "simplefolio-production"), "sync: APP"],
+    ["sync bound to production", (c) => (c.sync.env!.staging.services![0].service = "simplefolio"), "sync: APP"],
     ["publisher bucket of production", (c) => (c.publisher.env!.staging.r2_buckets![0].bucket_name = "simplefolio-tesouro-production"), "publisher: TESOURO_BUCKET"],
     ["app bucket of production", (c) => (c.app.env!.staging.r2_buckets![0].bucket_name = "simplefolio-tesouro-production"), "app: TESOURO_BUCKET"],
     ["shared database", (c) => (c.app.env!.production.d1_databases![0].database_id = STAGING_ID), "must not share"],
@@ -196,7 +196,7 @@ describe("deploy CLI", () => {
 
   it.each<[string, string[], Record<string, string>]>([
     ["no confirmation", ["--env", "staging", "--apply"], env],
-    ["the wrong confirmation", ["--env", "staging", "--apply", "--confirm", "simplefolio-production"], env],
+    ["the wrong confirmation", ["--env", "staging", "--apply", "--confirm", "simplefolio"], env],
     ["no account", apply, { D1_DATABASE_ID: STAGING_ID }],
     ["no expected database", apply, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }],
     ["a mismatched database", [...apply, "--database-id", PRODUCTION_ID], env],
@@ -213,7 +213,7 @@ describe("deploy CLI", () => {
 
   it("refuses the committed production database under another expected UUID", async () => {
     const argv = [
-      "--env", "production", "--apply", "--confirm", "simplefolio-production",
+      "--env", "production", "--apply", "--confirm", "simplefolio",
       "--database-id", PRODUCTION_ID,
     ];
     expect(await deploy(argv, { configPaths: CONFIG_PATHS })).toBe(2);
@@ -242,7 +242,7 @@ describe("deploy CLI", () => {
 
   describe("with production frozen in the committed configuration", () => {
     const production = [
-      "--env", "production", "--apply", "--confirm", "simplefolio-production",
+      "--env", "production", "--apply", "--confirm", "simplefolio",
       "--database-id", PRODUCTION_ID,
     ];
     let requested: (boolean | undefined)[];

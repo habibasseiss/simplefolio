@@ -101,7 +101,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           TARGET: ${{ inputs.deploy }}
-        run: npm run "deploy:$TARGET" -- --apply --confirm "simplefolio-$TARGET" --freeze
+        run: |
+          confirm="simplefolio-$TARGET"
+          if [ "$TARGET" = "production" ]; then confirm="simplefolio"; fi
+          npm run "deploy:$TARGET" -- --apply --confirm "$confirm" --freeze
 
   deploy:
     needs: checks
@@ -144,4 +147,6 @@ jobs:
             normal) flag= ;;
             *) echo "::error::Unknown mode." && exit 1 ;;
           esac
-          npm run "deploy:$TARGET" -- --apply --confirm "simplefolio-$TARGET" --prebuilt $flag
+          confirm="simplefolio-$TARGET"
+          if [ "$TARGET" = "production" ]; then confirm="simplefolio"; fi
+          npm run "deploy:$TARGET" -- --apply --confirm "$confirm" --prebuilt $flag

@@ -129,7 +129,7 @@ describe("operations guide", () => {
       "npm run migration:prepare -- --target remote --env production",
       "npm run migration:import -- --target remote --env production",
       "npm run migration:verify -- --target remote --env production",
-      "--confirm simplefolio-production --maintenance",
+      "--confirm simplefolio --maintenance",
     ].map((step) => section.indexOf(step));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
